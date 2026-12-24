@@ -14,9 +14,18 @@ import java.util.Locale
  * ```
  * Rules:
  * - Numeric values right-aligned; strings and NULL left-aligned.
+ * - Embedded `\r`, `\n`, `\t` inside cell values or headers are sanitized to single spaces
+ *   so no row can ever break horizontal pipe alignment.
  * - Exact column width = max(header.length, maxValue.length) + 1 space padding on each side.
  */
 object AsciiTableFormatter {
+
+    fun sanitizeCell(raw: String): String {
+        if (raw.indexOf('\r') == -1 && raw.indexOf('\n') == -1 && raw.indexOf('\t') == -1) {
+            return raw
+        }
+        return raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
+    }
 
     fun formatTable(
         headers: List<String>,
@@ -24,13 +33,24 @@ object AsciiTableFormatter {
         numericColumns: List<Boolean>,
         elapsedSec: Double
     ): String {
+        val (box, footer) = formatTableAndFooter(headers, rows, numericColumns, elapsedSec)
+        return if (box.isEmpty()) footer else "$box\n$footer"
+    }
+
+    /** Returns `(boxText, footerText)` separately so UI can anchor the summary outside horizontalScroll. */
+    fun formatTableAndFooter(
+        headers: List<String>,
+        rows: List<List<String>>,
+        numericColumns: List<Boolean>,
+        elapsedSec: Double
+    ): Pair<String, String> {
         val elapsedStr = formatElapsed(elapsedSec)
         if (rows.isEmpty()) {
-            return "Empty set ($elapsedStr)"
+            return "" to "Empty set ($elapsedStr)"
         }
         val box = formatBox(headers, rows, numericColumns)
         val label = if (rows.size == 1) "1 row" else "${rows.size} rows"
-        return "$box\n$label in set ($elapsedStr)"
+        return box to "$label in set ($elapsedStr)"
     }
 
     fun formatBox(
@@ -39,12 +59,15 @@ object AsciiTableFormatter {
         numericColumns: List<Boolean>
     ): String {
         val colCount = headers.size
-        val widths = IntArray(colCount) { i -> headers[i].length }
-        for (row in rows) {
+        val cleanHeaders = headers.map { sanitizeCell(it) }
+        val cleanRows = rows.map { row ->
+            List(colCount) { i -> sanitizeCell(row.getOrElse(i) { "NULL" }) }
+        }
+        val widths = IntArray(colCount) { i -> cleanHeaders[i].length }
+        for (row in cleanRows) {
             for (i in 0 until colCount) {
-                val cell = row.getOrElse(i) { "NULL" }
-                if (cell.length > widths[i]) {
-                    widths[i] = cell.length
+                if (row[i].length > widths[i]) {
+                    widths[i] = row[i].length
                 }
             }
         }
@@ -57,17 +80,17 @@ object AsciiTableFormatter {
         sb.append('|')
         for (i in 0 until colCount) {
             sb.append(' ')
-            sb.append(headers[i].padEnd(widths[i]))
+            sb.append(cleanHeaders[i].padEnd(widths[i]))
             sb.append(" |")
         }
         sb.append('\n')
         sb.append(border).append('\n')
 
         // Data rows
-        for (row in rows) {
+        for (row in cleanRows) {
             sb.append('|')
             for (i in 0 until colCount) {
-                val cell = row.getOrElse(i) { "NULL" }
+                val cell = row[i]
                 val isNumeric = numericColumns.getOrElse(i) { false } && cell != "NULL"
                 sb.append(' ')
                 if (isNumeric) {

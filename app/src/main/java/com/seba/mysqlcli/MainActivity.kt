@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import com.seba.mysqlcli.ui.explorer.DbExplorerScreen
 import com.seba.mysqlcli.ui.help.HelpGuideScreen
 import com.seba.mysqlcli.ui.menu.HslcImportantScreen
 import com.seba.mysqlcli.ui.menu.ImportantTopicsScreen
@@ -84,6 +85,22 @@ class MainActivity : ComponentActivity() {
                         onSelectTab = vm::updateHslcTab,
                         onToggleExpand = vm::toggleStudyExpanded,
                         onTryOnTerminal = vm::launchTryOnTerminal,
+                        onBack = vm::navigateBack,
+                        onExitToTerminal = vm::exitToTerminal
+                    )
+                    AppScreen.DbExplorer -> DbExplorerScreen(
+                        snapshot = state.dbExplorerSnapshot,
+                        selectedTab = state.dbExplorerTab,
+                        selectedDbFilter = state.dbExplorerFilter,
+                        onSelectTab = vm::updateDbExplorerTab,
+                        onSelectDbFilter = vm::updateDbExplorerFilter,
+                        onNewDatabase = vm::explorerPrepareNewDatabase,
+                        onUseDatabase = vm::explorerUseDatabase,
+                        onDropDatabase = vm::explorerDropDatabase,
+                        onDescribeTable = vm::explorerDescribeTable,
+                        onSelectAllTable = vm::explorerSelectAll,
+                        onDropTable = vm::explorerDropTable,
+                        onDropColumn = vm::explorerDropColumn,
                         onBack = vm::navigateBack,
                         onExitToTerminal = vm::exitToTerminal
                     )

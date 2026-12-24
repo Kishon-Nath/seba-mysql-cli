@@ -45,7 +45,7 @@ class V2AppFeaturesTest {
     @Test
     fun all25OfficialHelpExamplesRunWithZeroErrors() {
         assertEquals(25, CommandHelpData.OFFICIAL_COMMANDS.size)
-        assertEquals(5, CommandHelpData.APP_SHORTCUTS.size)
+        assertEquals(6, CommandHelpData.APP_SHORTCUTS.size)
 
         for (item in CommandHelpData.OFFICIAL_COMMANDS) {
             val action = item.tryAction

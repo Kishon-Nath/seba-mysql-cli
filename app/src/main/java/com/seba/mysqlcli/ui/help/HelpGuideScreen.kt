@@ -32,13 +32,14 @@ import com.seba.mysqlcli.data.help.CommandHelpData
 import com.seba.mysqlcli.data.study.CommandHelpItem
 import com.seba.mysqlcli.data.study.TryTerminalAction
 import com.seba.mysqlcli.ui.components.CalloutNote
-import com.seba.mysqlcli.ui.components.CodeBlockScrollable
 import com.seba.mysqlcli.ui.components.OverlayTopBar
 import com.seba.mysqlcli.ui.components.SearchBarDark
 import com.seba.mysqlcli.ui.components.StatusPill
 import com.seba.mysqlcli.ui.components.TryOnTerminalButton
 import com.seba.mysqlcli.ui.components.V2Colors
-import com.seba.mysqlcli.ui.theme.TerminalFontFamily
+import com.seba.mysqlcli.ui.components.WrappedSqlCodeBox
+import com.seba.mysqlcli.ui.theme.TerminalMonoFont
+import com.seba.mysqlcli.ui.theme.terminalTextStyle
 
 @Composable
 fun HelpGuideScreen(
@@ -134,7 +135,7 @@ fun HelpGuideScreen(
                 Text(
                     text = "No commands match \"$searchQuery\".",
                     color = V2Colors.TextDim,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 12.sp
                 )
             }
@@ -198,7 +199,7 @@ private fun HelpTabChip(
         Text(
             text = label,
             color = if (selected) accentColor else V2Colors.TextSecondary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1
@@ -249,16 +250,13 @@ private fun CommandHelpCard(
                 Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = item.commandTitle,
-                    color = Color.White,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
+                    style = terminalTextStyle(Color.White, 12.5f, FontWeight.Bold)
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = item.shortLabel,
                     color = V2Colors.TextSecondary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 11.sp
                 )
             }
@@ -266,7 +264,7 @@ private fun CommandHelpCard(
             Text(
                 text = if (expanded) "▴" else "▾",
                 color = V2Colors.TextSecondary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 14.sp
             )
         }
@@ -280,7 +278,7 @@ private fun CommandHelpCard(
             Text(
                 text = "What it does:",
                 color = V2Colors.TextSecondary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -288,7 +286,7 @@ private fun CommandHelpCard(
             Text(
                 text = item.definition,
                 color = V2Colors.TextPrimary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp
             )
@@ -297,7 +295,7 @@ private fun CommandHelpCard(
             Text(
                 text = "Real-Life Analogy:",
                 color = V2Colors.InfoAccent,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -305,16 +303,16 @@ private fun CommandHelpCard(
             Text(
                 text = item.analogy,
                 color = V2Colors.TextPrimary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp
             )
 
             Spacer(modifier = Modifier.height(8.dp))
-            CodeBlockScrollable(code = item.syntax, label = "Syntax:")
+            WrappedSqlCodeBox(sql = item.syntax, label = "Syntax:")
 
             Spacer(modifier = Modifier.height(8.dp))
-            CodeBlockScrollable(code = item.example, label = "Example:")
+            WrappedSqlCodeBox(sql = item.example, label = "Example:")
 
             if (!item.examTrapNote.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))

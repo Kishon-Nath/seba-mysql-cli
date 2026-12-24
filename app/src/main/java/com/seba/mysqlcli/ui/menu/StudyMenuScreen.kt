@@ -47,8 +47,9 @@ import com.seba.mysqlcli.ui.components.SearchBarDark
 import com.seba.mysqlcli.ui.components.StatusPill
 import com.seba.mysqlcli.ui.components.TryOnTerminalButton
 import com.seba.mysqlcli.ui.components.V2Colors
+import com.seba.mysqlcli.ui.components.WrappedSqlCodeBox
 import com.seba.mysqlcli.ui.terminal.AppScreen
-import com.seba.mysqlcli.ui.theme.TerminalFontFamily
+import com.seba.mysqlcli.ui.theme.TerminalMonoFont
 
 // -----------------------------------------------------------------------------
 // StudyMenuHome
@@ -83,7 +84,7 @@ fun StudyMenuHomeScreen(
                 Text(
                     text = "Class 10 Computer Science • Chapter 3 (MySQL)",
                     color = V2Colors.TextSecondary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 11.sp
                 )
             }
@@ -122,7 +123,7 @@ fun StudyMenuHomeScreen(
                 Text(
                     text = "Tip: Every answer starts hidden behind a 'Reveal Answer' dropdown so you can test yourself before peeking.",
                     color = V2Colors.TextDim,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 10.5.sp,
                     lineHeight = 15.sp
                 )
@@ -155,7 +156,7 @@ private fun HubNavCard(
             Text(
                 text = title,
                 color = Color.White,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -163,7 +164,7 @@ private fun HubNavCard(
             Text(
                 text = subtitle,
                 color = V2Colors.TextSecondary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.sp,
                 lineHeight = 15.sp
             )
@@ -172,7 +173,7 @@ private fun HubNavCard(
         Text(
             text = "→",
             color = V2Colors.TextSecondary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 16.sp
         )
     }
@@ -500,7 +501,7 @@ private fun EmptySearchState() {
         Text(
             text = "No matching items found",
             color = V2Colors.TextDim,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 12.sp
         )
     }
@@ -535,7 +536,7 @@ private fun StudyTabChip(
         Text(
             text = label,
             color = if (selected) Color.White else V2Colors.TextSecondary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1
@@ -556,7 +557,7 @@ private fun RevealToggleButton(expanded: Boolean, onToggle: () -> Unit) {
         Text(
             text = if (expanded) "Hide Answer ▴" else "Reveal Answer ▾",
             color = if (expanded) V2Colors.TextSecondary else V2Colors.InfoAccent,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 10.5.sp,
             fontWeight = FontWeight.Bold
         )
@@ -602,7 +603,7 @@ private fun McqRevealCard(item: McqItem, expanded: Boolean, onToggle: () -> Unit
         Text(
             text = item.question,
             color = V2Colors.TextPrimary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 12.sp,
             lineHeight = 16.sp
         )
@@ -611,7 +612,7 @@ private fun McqRevealCard(item: McqItem, expanded: Boolean, onToggle: () -> Unit
             Text(
                 text = "  $opt",
                 color = V2Colors.TextSecondary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.5.sp,
                 modifier = Modifier.padding(vertical = 1.dp)
             )
@@ -632,14 +633,14 @@ private fun McqRevealCard(item: McqItem, expanded: Boolean, onToggle: () -> Unit
                 Text(
                     text = "Answer: ${item.correctAnswer}",
                     color = V2Colors.SafeText,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = item.explanation,
                     color = V2Colors.TextPrimary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 15.sp
                 )
@@ -668,7 +669,7 @@ private fun FillBlankRevealCard(item: FillBlankItem, expanded: Boolean, onToggle
         Text(
             text = item.question,
             color = V2Colors.TextPrimary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 12.sp,
             lineHeight = 16.sp
         )
@@ -688,14 +689,14 @@ private fun FillBlankRevealCard(item: FillBlankItem, expanded: Boolean, onToggle
                 Text(
                     text = "Answer: ${item.answer}",
                     color = V2Colors.SafeText,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = item.explanation,
                     color = V2Colors.TextPrimary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 15.sp
                 )
@@ -729,7 +730,7 @@ private fun QaRevealCard(
         Text(
             text = item.question,
             color = V2Colors.TextPrimary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 12.sp,
             lineHeight = 16.sp
         )
@@ -750,13 +751,13 @@ private fun QaRevealCard(
                     Text(
                         text = "• $pt",
                         color = V2Colors.TextPrimary,
-                        fontFamily = TerminalFontFamily,
+                        fontFamily = TerminalMonoFont,
                         fontSize = 11.sp,
                         lineHeight = 15.5.sp
                     )
                 }
                 if (!item.exampleSql.isNullOrBlank()) {
-                    CodeBlockScrollable(code = item.exampleSql, label = "Example SQL:")
+                    WrappedSqlCodeBox(sql = item.exampleSql, label = "Example SQL:")
                 }
                 if (!item.examTrapNote.isNullOrBlank()) {
                     CalloutNote("[Exam Trap]", item.examTrapNote, V2Colors.TrapBg, V2Colors.TrapText)
@@ -794,14 +795,14 @@ private fun CodingGroupCard(
             Text(
                 text = group.title,
                 color = Color.White,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = group.subtitle,
                 color = V2Colors.TextSecondary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.sp
             )
         }
@@ -837,7 +838,7 @@ private fun CodingSubQuestionCard(
         Text(
             text = sub.prompt,
             color = V2Colors.TextPrimary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 11.5.sp,
             lineHeight = 15.5.sp
         )
@@ -854,11 +855,11 @@ private fun CodingSubQuestionCard(
                     .padding(9.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                CodeBlockScrollable(code = sub.sqlSolution, label = "SQL Solution:")
+                WrappedSqlCodeBox(sql = sub.sqlSolution, label = "SQL Solution:")
                 Text(
                     text = sub.explanation,
                     color = V2Colors.TextSecondary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 15.sp
                 )
@@ -902,7 +903,7 @@ private fun ImportantTopicCard(
                     Text(
                         text = topic.sectionRef,
                         color = V2Colors.TextSecondary,
-                        fontFamily = TerminalFontFamily,
+                        fontFamily = TerminalMonoFont,
                         fontSize = 10.sp
                     )
                     StatusPill(text = topic.tag, bgColor = V2Colors.YearsBg, textColor = V2Colors.YearsText)
@@ -911,7 +912,7 @@ private fun ImportantTopicCard(
                 Text(
                     text = topic.title,
                     color = Color.White,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -919,7 +920,7 @@ private fun ImportantTopicCard(
             Text(
                 text = if (expanded) "▴" else "▾",
                 color = V2Colors.TextSecondary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 14.sp
             )
         }
@@ -931,7 +932,7 @@ private fun ImportantTopicCard(
             Text(
                 text = topic.summary,
                 color = V2Colors.TextPrimary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.5.sp,
                 lineHeight = 16.sp
             )
@@ -940,7 +941,7 @@ private fun ImportantTopicCard(
                 Text(
                     text = "• $pt",
                     color = V2Colors.TextSecondary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     modifier = Modifier.padding(vertical = 1.dp)
@@ -948,11 +949,11 @@ private fun ImportantTopicCard(
             }
             if (!topic.syntaxBlock.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
-                CodeBlockScrollable(code = topic.syntaxBlock, label = "Syntax:")
+                WrappedSqlCodeBox(sql = topic.syntaxBlock, label = "Syntax:")
             }
             if (!topic.exampleSql.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
-                CodeBlockScrollable(code = topic.exampleSql, label = "Example:")
+                WrappedSqlCodeBox(sql = topic.exampleSql, label = "Example:")
             }
             if (!topic.examTrapNote.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))

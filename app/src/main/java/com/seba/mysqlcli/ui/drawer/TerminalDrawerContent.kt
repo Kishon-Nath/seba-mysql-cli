@@ -40,7 +40,7 @@ import com.seba.mysqlcli.ui.components.StatusPill
 import com.seba.mysqlcli.ui.components.V2Colors
 import com.seba.mysqlcli.ui.terminal.TerminalUiState
 import com.seba.mysqlcli.ui.theme.LocalTerminalColors
-import com.seba.mysqlcli.ui.theme.TerminalFontFamily
+import com.seba.mysqlcli.ui.theme.TerminalMonoFont
 import com.seba.mysqlcli.ui.theme.TerminalThemeId
 
 private enum class DrawerTab(val label: String) {
@@ -53,6 +53,7 @@ fun TerminalDrawerContent(
     state: TerminalUiState,
     onOpenStudyMenu: () -> Unit,
     onOpenHelpGuide: () -> Unit,
+    onOpenDbExplorer: () -> Unit,
     onSelectPreset: (SebaPreset) -> Unit,
     onSetTheme: (TerminalThemeId) -> Unit,
     onSetFontSize: (Float) -> Unit,
@@ -74,19 +75,19 @@ fun TerminalDrawerContent(
             Text(
                 text = "MySQL CLI Practice",
                 color = colors.foreground,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
                 text = "SEBA Class 10 • Ch. 3 Offline Lab (V2)",
                 color = colors.dimText,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.sp
             )
         }
 
-        // Top Launch Cards (/menu and /help)
+        // Top Launch Cards (/menu, /help, /dbs)
         Column(
             modifier = Modifier.padding(horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -106,6 +107,14 @@ fun TerminalDrawerContent(
                 title = "Visual Command Guide",
                 subtitle = "Official MySQL vs. App Custom Commands",
                 onClick = onOpenHelpGuide
+            )
+            DrawerLaunchCard(
+                badge = "/dbs",
+                badgeBg = V2Colors.AppOnlyBg,
+                badgeText = V2Colors.AppOnlyText,
+                title = "DB Explorer",
+                subtitle = "Browse Databases, Tables, Keys & Drop Actions",
+                onClick = onOpenDbExplorer
             )
         }
 
@@ -139,7 +148,7 @@ fun TerminalDrawerContent(
                     Text(
                         text = tab.label,
                         color = if (isSelected) colors.foreground else colors.dimText,
-                        fontFamily = TerminalFontFamily,
+                        fontFamily = TerminalMonoFont,
                         fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                     )
@@ -157,7 +166,7 @@ fun TerminalDrawerContent(
                         Text(
                             text = "Tap any dataset to cleanly reset, seed & DESCRIBE:",
                             color = colors.dimText,
-                            fontFamily = TerminalFontFamily,
+                            fontFamily = TerminalMonoFont,
                             fontSize = 10.5.sp,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
@@ -180,14 +189,14 @@ fun TerminalDrawerContent(
                                 Text(
                                     text = preset.title,
                                     color = colors.foreground,
-                                    fontFamily = TerminalFontFamily,
+                                    fontFamily = TerminalMonoFont,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = "/load ${preset.id}",
                                     color = V2Colors.AppOnlyText,
-                                    fontFamily = TerminalFontFamily,
+                                    fontFamily = TerminalMonoFont,
                                     fontSize = 10.sp
                                 )
                             }
@@ -195,7 +204,7 @@ fun TerminalDrawerContent(
                             Text(
                                 text = preset.subtitle,
                                 color = colors.hintText,
-                                fontFamily = TerminalFontFamily,
+                                fontFamily = TerminalMonoFont,
                                 fontSize = 11.sp
                             )
                         }
@@ -215,7 +224,7 @@ fun TerminalDrawerContent(
                         Text(
                             text = "Terminal Theme",
                             color = colors.foreground,
-                            fontFamily = TerminalFontFamily,
+                            fontFamily = TerminalMonoFont,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -240,14 +249,14 @@ fun TerminalDrawerContent(
                                         TerminalThemeId.RETRO_GREEN -> Color(0xFF00FF66)
                                         TerminalThemeId.AMBER -> Color(0xFFFFB000)
                                     },
-                                    fontFamily = TerminalFontFamily,
+                                    fontFamily = TerminalMonoFont,
                                     fontSize = 12.sp
                                 )
                                 if (selected) {
                                     Text(
                                         text = "[ACTIVE]",
                                         color = colors.dimText,
-                                        fontFamily = TerminalFontFamily,
+                                        fontFamily = TerminalMonoFont,
                                         fontSize = 10.sp
                                     )
                                 }
@@ -260,15 +269,15 @@ fun TerminalDrawerContent(
                         Text(
                             text = "Font Size: ${state.fontSizeSp.toInt()}sp",
                             color = colors.foreground,
-                            fontFamily = TerminalFontFamily,
+                            fontFamily = TerminalMonoFont,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Slider(
                             value = state.fontSizeSp,
                             onValueChange = onSetFontSize,
-                            valueRange = 11f..18f,
-                            steps = 6
+                            valueRange = 10f..22f,
+                            steps = 11
                         )
                     }
 
@@ -282,14 +291,14 @@ fun TerminalDrawerContent(
                             Text(
                                 text = "Beginner SQL Coach",
                                 color = colors.foreground,
-                                fontFamily = TerminalFontFamily,
+                                fontFamily = TerminalMonoFont,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "Smart error tips & exam-trap alerts",
                                 color = colors.dimText,
-                                fontFamily = TerminalFontFamily,
+                                fontFamily = TerminalMonoFont,
                                 fontSize = 10.sp
                             )
                         }
@@ -312,7 +321,7 @@ fun TerminalDrawerContent(
                     ) {
                         Text(
                             text = "Reset All Databases",
-                            fontFamily = TerminalFontFamily,
+                            fontFamily = TerminalMonoFont,
                             fontSize = 12.sp
                         )
                     }
@@ -347,7 +356,7 @@ private fun DrawerLaunchCard(
             Text(
                 text = title,
                 color = Color.White,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -357,7 +366,7 @@ private fun DrawerLaunchCard(
         Text(
             text = subtitle,
             color = V2Colors.TextSecondary,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 10.5.sp,
             lineHeight = 14.sp
         )

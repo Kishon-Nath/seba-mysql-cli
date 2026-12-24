@@ -12,7 +12,6 @@ import com.seba.mysqlcli.engine.executor.MysqlEngine
 import com.seba.mysqlcli.ui.theme.TerminalThemeId
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
@@ -26,7 +25,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
 
     val controller: TerminalSessionController = TerminalSessionController(
         engine = engine,
-        initialFontSize = prefs.getFloat(KEY_FONT_SIZE, 13f).coerceIn(11f, 18f),
+        initialFontSize = prefs.getFloat(KEY_FONT_SIZE, 13f).coerceIn(
+            TerminalSessionController.MIN_FONT_SP,
+            TerminalSessionController.MAX_FONT_SP
+        ),
         initialThemeId = prefs.getString(KEY_THEME, TerminalThemeId.CLASSIC_WHITE.name)
             ?.let { name -> TerminalThemeId.entries.firstOrNull { it.name == name } }
             ?: TerminalThemeId.CLASSIC_WHITE,
@@ -77,10 +79,12 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     fun onHistoryUp() = controller.onHistoryUp()
     fun onHistoryDown() = controller.onHistoryDown()
     fun onCancelBuffer() = controller.cancelPendingBuffer()
+    fun startNewSession() = controller.startNewSession()
 
     fun onSubmitLine(forceRunWithSemicolon: Boolean = false) {
         when (val plan = controller.prepareSubmitLine(forceRunWithSemicolon)) {
             TerminalSessionController.SubmitPlan.Done -> {}
+            TerminalSessionController.SubmitPlan.OpenDbExplorer -> openDbExplorer()
             is TerminalSessionController.SubmitPlan.LoadPreset -> {
                 viewModelScope.launch {
                     withContext(dbDispatcher) {
@@ -116,32 +120,63 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // Quick-Peek Schema Sheet
-    fun openSchemaSheet() {
-        viewModelScope.launch {
-            val snap = withContext(dbDispatcher) {
-                engine.getSchemaSnapshot()
-            }
-            controller.setShowSchemaSheet(true, snap)
-        }
-    }
-
-    fun closeSchemaSheet() = controller.setShowSchemaSheet(false)
-
-    fun quickUseDatabase(dbName: String) {
-        closeSchemaSheet()
+    // 2-Tab DB Explorer (/dbs)
+    fun openDbExplorer(initialTab: Int? = null, dbFilter: String? = null) {
         viewModelScope.launch {
             withContext(dbDispatcher) {
-                controller.executeStatementsNow(listOf("USE $dbName;"))
+                controller.openDbExplorerNow(initialTab = initialTab, dbFilter = dbFilter)
             }
         }
     }
 
-    fun quickDescribeTable(tableName: String) {
-        closeSchemaSheet()
+    fun updateDbExplorerTab(tab: Int) = controller.updateDbExplorerTab(tab)
+    fun updateDbExplorerFilter(db: String?) = controller.updateDbExplorerFilter(db)
+    fun explorerPrepareNewDatabase() = controller.explorerPrepareNewDatabase()
+
+    fun explorerUseDatabase(dbName: String) {
         viewModelScope.launch {
             withContext(dbDispatcher) {
-                controller.executeStatementsNow(listOf("DESCRIBE $tableName;"))
+                controller.explorerUseDatabaseNow(dbName)
+            }
+        }
+    }
+
+    fun explorerDropDatabase(dbName: String) {
+        viewModelScope.launch {
+            withContext(dbDispatcher) {
+                controller.explorerDropDatabaseNow(dbName)
+            }
+        }
+    }
+
+    fun explorerDescribeTable(dbName: String, tableName: String) {
+        viewModelScope.launch {
+            withContext(dbDispatcher) {
+                controller.explorerDescribeTableNow(dbName, tableName)
+            }
+        }
+    }
+
+    fun explorerSelectAll(dbName: String, tableName: String) {
+        viewModelScope.launch {
+            withContext(dbDispatcher) {
+                controller.explorerSelectAllNow(dbName, tableName)
+            }
+        }
+    }
+
+    fun explorerDropTable(dbName: String, tableName: String) {
+        viewModelScope.launch {
+            withContext(dbDispatcher) {
+                controller.explorerDropTableNow(dbName, tableName)
+            }
+        }
+    }
+
+    fun explorerDropColumn(dbName: String, tableName: String, columnName: String) {
+        viewModelScope.launch {
+            withContext(dbDispatcher) {
+                controller.explorerDropColumnNow(dbName, tableName, columnName)
             }
         }
     }

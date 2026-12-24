@@ -515,6 +515,18 @@ object CommandHelpData {
                 sql = "/reset",
                 actionType = TryActionType.PREFILL_ONLY
             )
+        ),
+        CommandHelpItem(
+            id = "app_06",
+            commandTitle = "/dbs",
+            category = "APP",
+            shortLabel = "Open 2-Tab DB Explorer",
+            isOfficialMysql = false,
+            definition = "Opens the full-screen 2-Tab DB Explorer to inspect all databases, tables, Cardinality, Degree, columns, keys, and safely run USE, DESCRIBE, SELECT *, DROP COLUMN, DROP TABLE, or DROP DATABASE.",
+            analogy = "Opening the file explorer sidebar next to your SQL terminal.",
+            syntax = "/dbs",
+            example = "/dbs",
+            tryAction = null
         )
     )
 }

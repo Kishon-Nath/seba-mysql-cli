@@ -1,5 +1,9 @@
 package com.seba.mysqlcli.engine.executor
 
+import com.seba.mysqlcli.data.explorer.ColumnSchemaSummary
+import com.seba.mysqlcli.data.explorer.DbExplorerSnapshot
+import com.seba.mysqlcli.data.explorer.DbSummary
+import com.seba.mysqlcli.data.explorer.TableSchemaSummary
 import com.seba.mysqlcli.engine.driver.DatabaseStorage
 import com.seba.mysqlcli.engine.driver.RawResult
 import com.seba.mysqlcli.engine.driver.SqlDriver
@@ -47,7 +51,9 @@ data class CommandOutput(
     val errorMessage: String? = null,
     val rowCount: Int = 0,
     val affectedRows: Int = 0,
-    val targetTable: String? = null
+    val targetTable: String? = null,
+    val tableBox: String? = null,
+    val tableFooter: String? = null
 )
 
 /**
@@ -213,26 +219,46 @@ class MysqlEngine(
                     .distinctBy { it.lowercase(Locale.ROOT) }
                     .sortedWith(String.CASE_INSENSITIVE_ORDER)
                 val rows = allDbs.map { listOf(it) }
-                val text = AsciiTableFormatter.formatTable(
+                val (box, footer) = AsciiTableFormatter.formatTableAndFooter(
                     headers = listOf("Database"),
                     rows = rows,
                     numericColumns = listOf(false),
                     elapsedSec = elapsed(startNs)
                 )
-                CommandOutput(text, isTable = true, activeDatabase = activeDatabase, inTransaction = inTransaction, elapsedSec = elapsed(startNs))
+                val text = if (box.isEmpty()) footer else "$box\n$footer"
+                CommandOutput(
+                    text = text,
+                    isTable = true,
+                    activeDatabase = activeDatabase,
+                    inTransaction = inTransaction,
+                    elapsedSec = elapsed(startNs),
+                    rowCount = rows.size,
+                    tableBox = box.ifEmpty { null },
+                    tableFooter = footer
+                )
             }
 
             ParsedStatement.ShowTables -> {
                 val db = requireActiveDatabase()
                 val driver = storage.openDatabase(db)
                 val tables = SchemaCatalog.listTables(driver)
-                val text = AsciiTableFormatter.formatTable(
+                val (box, footer) = AsciiTableFormatter.formatTableAndFooter(
                     headers = listOf("Tables_in_$db"),
                     rows = tables.map { listOf(it) },
                     numericColumns = listOf(false),
                     elapsedSec = elapsed(startNs)
                 )
-                CommandOutput(text, isTable = true, activeDatabase = activeDatabase, inTransaction = inTransaction, elapsedSec = elapsed(startNs))
+                val text = if (box.isEmpty()) footer else "$box\n$footer"
+                CommandOutput(
+                    text = text,
+                    isTable = true,
+                    activeDatabase = activeDatabase,
+                    inTransaction = inTransaction,
+                    elapsedSec = elapsed(startNs),
+                    rowCount = tables.size,
+                    tableBox = box.ifEmpty { null },
+                    tableFooter = footer
+                )
             }
 
             is ParsedStatement.DescribeTable -> {
@@ -251,13 +277,24 @@ class MysqlEngine(
                         col.extra
                     )
                 }
-                val text = AsciiTableFormatter.formatTable(
+                val (box, footer) = AsciiTableFormatter.formatTableAndFooter(
                     headers = listOf("Field", "Type", "Null", "Key", "Default", "Extra"),
                     rows = rows,
                     numericColumns = listOf(false, false, false, false, false, false),
                     elapsedSec = elapsed(startNs)
                 )
-                CommandOutput(text, isTable = true, activeDatabase = activeDatabase, inTransaction = inTransaction, elapsedSec = elapsed(startNs))
+                val text = if (box.isEmpty()) footer else "$box\n$footer"
+                CommandOutput(
+                    text = text,
+                    isTable = true,
+                    activeDatabase = activeDatabase,
+                    inTransaction = inTransaction,
+                    elapsedSec = elapsed(startNs),
+                    rowCount = rows.size,
+                    targetTable = resolvedTable,
+                    tableBox = box.ifEmpty { null },
+                    tableFooter = footer
+                )
             }
 
             is ParsedStatement.CreateTable -> {
@@ -977,12 +1014,13 @@ class MysqlEngine(
             }
         }
 
-        val text = AsciiTableFormatter.formatTable(
+        val (box, footer) = AsciiTableFormatter.formatTableAndFooter(
             headers = headers,
             rows = formattedRows,
             numericColumns = numericCols,
             elapsedSec = elapsed(startNs)
         )
+        val text = if (box.isEmpty()) footer else "$box\n$footer"
         return CommandOutput(
             text = text,
             isTable = true,
@@ -990,7 +1028,9 @@ class MysqlEngine(
             inTransaction = inTransaction,
             elapsedSec = elapsed(startNs),
             rowCount = rawResult.rows.size,
-            targetTable = rewritten.tableName
+            targetTable = rewritten.tableName,
+            tableBox = box.ifEmpty { null },
+            tableFooter = footer
         )
     }
 
@@ -1073,35 +1113,24 @@ class MysqlEngine(
         }
     }
 
-    private fun mapSqliteException(e: Exception): MysqlException {
-        val msg = e.message ?: "Unknown SQL error"
-        val lower = msg.lowercase(Locale.ROOT)
-        return when {
-            lower.contains("unique constraint failed") || lower.contains("primary key constraint failed") -> {
-                val colPart = msg.substringAfter("failed:", "").trim()
-                MysqlErrors.duplicateEntry(colPart.ifEmpty { "value" }, "PRIMARY")
+    private fun mapSqliteException(e: Exception): MysqlException =
+        SqliteErrorMapper.map(e.message, activeDatabase)
+
+    /** Disconnects active database & clears transaction state cleanly (used by `exit;` / `quit;` / `\q`). */
+    fun disconnectSession() {
+        if (inTransaction) {
+            try {
+                activeDriverOrNull()?.rollback()
+            } catch (_: Exception) {
             }
-            lower.contains("not null constraint failed") -> {
-                val col = msg.substringAfterLast('.').substringBefore(')').trim()
-                MysqlErrors.columnCannotBeNull(col.ifEmpty { "column" })
-            }
-            lower.contains("no such column") -> {
-                val col = msg.substringAfter("no such column:", "").trim()
-                MysqlErrors.unknownColumn(col.ifEmpty { "column" }, "field list")
-            }
-            lower.contains("no such table") -> {
-                val tbl = msg.substringAfter("no such table:", "").trim()
-                MysqlErrors.tableNotFound(activeDatabase ?: "", tbl.ifEmpty { "table" })
-            }
-            lower.contains("syntax error") -> {
-                MysqlErrors.syntaxError(msg.substringAfter("near", msg).trim())
-            }
-            else -> MysqlException(1064, "42000", msg, "Check your SQL syntax and try again.")
         }
+        inTransaction = false
+        savepoints.clear()
+        activeDatabase = null
     }
 
     // -------------------------------------------------------------------------
-    // Read-Only Schema Inspection Helpers (for Coach, TryOnTerminal, Quick-Peek)
+    // Read-Only Schema Inspection Helpers (for Coach, TryOnTerminal, DB Explorer)
     // -------------------------------------------------------------------------
 
     fun listUserDatabases(): List<String> = storage.listUserDatabases()
@@ -1115,6 +1144,19 @@ class MysqlEngine(
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    fun getAllDbTablesMap(): Map<String, List<String>> {
+        val dbs = storage.listUserDatabases()
+        val result = linkedMapOf<String, List<String>>()
+        for (db in dbs) {
+            try {
+                result[db] = SchemaCatalog.listTables(storage.openDatabase(db))
+            } catch (_: Exception) {
+                result[db] = emptyList()
+            }
+        }
+        return result
     }
 
     fun getTableColumns(tableName: String): List<ColumnMeta> {
@@ -1170,6 +1212,68 @@ class MysqlEngine(
             activeDatabase = active,
             userDatabases = dbs,
             tables = tables
+        )
+    }
+
+    fun buildDbExplorerSnapshot(): DbExplorerSnapshot {
+        val active = activeDatabase
+        val userDbs = storage.listUserDatabases()
+        val tablesByDb = linkedMapOf<String, List<TableSchemaSummary>>()
+        val userSummaries = mutableListOf<DbSummary>()
+
+        for (dbName in userDbs) {
+            val tableSummaries = try {
+                val driver = storage.openDatabase(dbName)
+                SchemaCatalog.listTables(driver).map { tblName ->
+                    val cols = SchemaCatalog.getColumns(driver, tblName).map { c ->
+                        ColumnSchemaSummary(
+                            name = c.colName,
+                            mysqlType = c.typeSpec.displayType,
+                            isPrimaryKey = c.isPrimaryKey,
+                            isNotNull = !c.isNullable || c.isPrimaryKey,
+                            defaultVal = c.defaultVal
+                        )
+                    }
+                    val count = try {
+                        val res = driver.query("SELECT COUNT(*) FROM ${SchemaCatalog.quoteIdent(tblName)}")
+                        (res.rows.firstOrNull()?.get(0) as? Number)?.toInt() ?: 0
+                    } catch (_: Exception) {
+                        0
+                    }
+                    TableSchemaSummary(
+                        databaseName = dbName,
+                        tableName = tblName,
+                        rowCount = count,
+                        columns = cols
+                    )
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            tablesByDb[dbName] = tableSummaries
+            userSummaries.add(
+                DbSummary(
+                    name = dbName,
+                    isSystem = false,
+                    isActive = active != null && active.equals(dbName, ignoreCase = true),
+                    tableCount = tableSummaries.size
+                )
+            )
+        }
+
+        val systemSummaries = SchemaCatalog.SYSTEM_DATABASES.map { sysDb ->
+            DbSummary(
+                name = sysDb,
+                isSystem = true,
+                isActive = false,
+                tableCount = 0
+            )
+        }
+
+        return DbExplorerSnapshot(
+            activeDatabase = active,
+            databases = userSummaries + systemSummaries,
+            tablesByDb = tablesByDb
         )
     }
 

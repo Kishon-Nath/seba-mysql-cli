@@ -35,7 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.seba.mysqlcli.ui.theme.TerminalFontFamily
+import com.seba.mysqlcli.ui.theme.TERMINAL_FONT_FEATURES
+import com.seba.mysqlcli.ui.theme.TerminalMonoFont
+import com.seba.mysqlcli.ui.theme.terminalTextStyle
 
 object V2Colors {
     val Canvas = Color(0xFF000000)
@@ -101,7 +103,7 @@ fun OverlayTopBar(
             Text(
                 text = title,
                 color = Color.White,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -127,7 +129,7 @@ fun OverlayTopBar(
                 Text(
                     text = "Terminal",
                     color = V2Colors.TextPrimary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -164,7 +166,7 @@ fun SearchBarDark(
                 Text(
                     text = placeholder,
                     color = V2Colors.TextDim,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 12.sp
                 )
             }
@@ -174,7 +176,7 @@ fun SearchBarDark(
                 singleLine = true,
                 textStyle = TextStyle(
                     color = V2Colors.TextPrimary,
-                    fontFamily = TerminalFontFamily,
+                    fontFamily = TerminalMonoFont,
                     fontSize = 12.sp
                 ),
                 cursorBrush = SolidColor(Color.White),
@@ -213,7 +215,7 @@ fun StatusPill(
         Text(
             text = text,
             color = textColor,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
@@ -231,7 +233,7 @@ fun CodeBlockScrollable(
             Text(
                 text = label,
                 color = V2Colors.TextSecondary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 3.dp)
@@ -247,11 +249,50 @@ fun CodeBlockScrollable(
         ) {
             Text(
                 text = code,
-                color = V2Colors.TextPrimary,
-                fontFamily = TerminalFontFamily,
-                fontSize = 11.5.sp,
-                lineHeight = 15.sp,
+                style = terminalTextStyle(
+                    color = V2Colors.TextPrimary,
+                    fontSizeSp = 11.5f,
+                    lineHeightMultiplier = 1.32f
+                ),
                 softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun WrappedSqlCodeBox(
+    sql: String,
+    label: String? = null,
+    textColor: Color = V2Colors.TextPrimary
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (label != null) {
+            Text(
+                text = label,
+                color = V2Colors.TextSecondary,
+                fontFamily = TerminalMonoFont,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 3.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(V2Colors.CodeBg, RoundedCornerShape(6.dp))
+                .border(1.dp, V2Colors.CodeBorder, RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = sql,
+                style = terminalTextStyle(
+                    color = textColor,
+                    fontSizeSp = 11.5f,
+                    lineHeightMultiplier = 1.32f
+                ),
+                softWrap = true,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -276,7 +317,7 @@ fun CalloutNote(
             Text(
                 text = title,
                 color = accentColor,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -284,7 +325,7 @@ fun CalloutNote(
             Text(
                 text = body,
                 color = V2Colors.TextPrimary,
-                fontFamily = TerminalFontFamily,
+                fontFamily = TerminalMonoFont,
                 fontSize = 11.sp,
                 lineHeight = 15.sp
             )
@@ -305,7 +346,7 @@ fun TryOnTerminalButton(onClick: () -> Unit) {
         Text(
             text = "Try on Terminal",
             color = V2Colors.SafeText,
-            fontFamily = TerminalFontFamily,
+            fontFamily = TerminalMonoFont,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold
         )

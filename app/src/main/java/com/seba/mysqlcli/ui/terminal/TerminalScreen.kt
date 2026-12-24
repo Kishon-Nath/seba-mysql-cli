@@ -41,15 +41,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -69,7 +66,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -81,15 +77,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.seba.mysqlcli.engine.coach.CoachSeverity
 import com.seba.mysqlcli.engine.coach.CoachTip
-import com.seba.mysqlcli.engine.executor.DbSchemaSnapshot
-import com.seba.mysqlcli.ui.components.StatusPill
 import com.seba.mysqlcli.ui.components.V2Colors
 import com.seba.mysqlcli.ui.drawer.TerminalDrawerContent
 import com.seba.mysqlcli.ui.theme.LocalTerminalColors
-import com.seba.mysqlcli.ui.theme.TerminalFontFamily
+import com.seba.mysqlcli.ui.theme.TERMINAL_FONT_FEATURES
+import com.seba.mysqlcli.ui.theme.TerminalMonoFont
+import com.seba.mysqlcli.ui.theme.terminalTextStyle
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(viewModel: TerminalViewModel) {
     val state by viewModel.uiState.collectAsState()
@@ -125,6 +121,10 @@ fun TerminalScreen(viewModel: TerminalViewModel) {
                     scope.launch { drawerState.close() }
                     viewModel.navigateTo(AppScreen.HelpGuide)
                 },
+                onOpenDbExplorer = {
+                    scope.launch { drawerState.close() }
+                    viewModel.openDbExplorer()
+                },
                 onSelectPreset = { preset ->
                     viewModel.onLoadPreset(preset)
                     scope.launch { drawerState.close() }
@@ -151,14 +151,14 @@ fun TerminalScreen(viewModel: TerminalViewModel) {
                 height = headerHeight,
                 activeDb = state.activeDatabase,
                 inTransaction = state.inTransaction,
-                onTapDbBadge = { viewModel.openSchemaSheet() },
+                onOpenDbExplorer = { viewModel.openDbExplorer() },
                 onDecreaseFont = { viewModel.stepFontSize(-1f) },
                 onIncreaseFont = { viewModel.stepFontSize(+1f) },
                 onClear = { viewModel.onClearScreen() },
                 onOpenDrawer = { scope.launch { drawerState.open() } }
             )
 
-            // Vertically scrolling terminal history (ONLY ASCII table blocks scroll horizontally)
+            // Vertically scrolling terminal history (ONLY ASCII table grids scroll horizontally)
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -178,6 +178,44 @@ fun TerminalScreen(viewModel: TerminalViewModel) {
                 }
             }
 
+            // Inline Session-Ended Bar after exit; / quit; / \q
+            if (state.isSessionEnded) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(V2Colors.Card)
+                        .border(width = 1.dp, color = Color(0xFF333333))
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "MySQL session ended (Bye).",
+                        style = terminalTextStyle(V2Colors.TextSecondary, 11f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .background(V2Colors.SafeBg, RoundedCornerShape(5.dp))
+                            .border(1.dp, V2Colors.SafeBorder, RoundedCornerShape(5.dp))
+                            .clickable {
+                                viewModel.startNewSession()
+                                focusRequester.requestFocus()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Start New Session",
+                            style = terminalTextStyle(V2Colors.SafeText, 11f, FontWeight.Bold)
+                        )
+                    }
+                }
+            }
+
             // Live Multi-Line Status Strip (shown while pendingBuffer is non-empty)
             if (state.pendingBuffer.isNotEmpty()) {
                 Row(
@@ -190,9 +228,7 @@ fun TerminalScreen(viewModel: TerminalViewModel) {
                 ) {
                     Text(
                         text = "Waiting for ';' to run  •  Tap RUN or ';' + Enter  •  Tap \\c to cancel",
-                        color = V2Colors.AmberText,
-                        fontFamily = TerminalFontFamily,
-                        fontSize = 10.sp,
+                        style = terminalTextStyle(V2Colors.AmberText, 10f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -241,57 +277,37 @@ fun TerminalScreen(viewModel: TerminalViewModel) {
         }
     }
 
-    // Live Schema Quick-Peek ModalBottomSheet
-    if (state.showSchemaSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { viewModel.closeSchemaSheet() },
-            sheetState = sheetState,
-            containerColor = Color(0xFF0D0D0D),
-            contentColor = V2Colors.TextPrimary
-        ) {
-            SchemaQuickPeekContent(
-                snapshot = state.schemaSnapshot,
-                onUseDb = { viewModel.quickUseDatabase(it) },
-                onDescribeTable = { viewModel.quickDescribeTable(it) },
-                onOpenPresets = {
-                    viewModel.closeSchemaSheet()
-                    viewModel.navigateTo(AppScreen.StudyMenuHome)
-                },
-                onClose = { viewModel.closeSchemaSheet() }
-            )
-        }
-    }
-
     // Global Reset All Databases Confirmation Dialog (shared by /reset & Drawer)
     if (state.showResetConfirmDialog) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissResetDialog() },
-            containerColor = Color(0xFF141414),
+            containerColor = V2Colors.Card,
             title = {
                 Text(
                     "Reset All Databases?",
-                    color = colors.foreground,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 15.sp
+                    style = terminalTextStyle(colors.foreground, 15f, FontWeight.Bold)
                 )
             },
             text = {
                 Text(
                     "This permanently deletes all user-created databases and tables on this device.",
-                    color = colors.dimText,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 12.sp
+                    style = terminalTextStyle(colors.dimText, 12f)
                 )
             },
             confirmButton = {
                 TextButton(onClick = { viewModel.confirmResetAllDatabases() }) {
-                    Text("Reset", color = Color(0xFFFF6B6B), fontFamily = TerminalFontFamily)
+                    Text(
+                        "Reset",
+                        style = terminalTextStyle(Color(0xFFFF6B6B), 12f, FontWeight.Bold)
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { viewModel.dismissResetDialog() }) {
-                    Text("Cancel", color = colors.foreground, fontFamily = TerminalFontFamily)
+                    Text(
+                        "Cancel",
+                        style = terminalTextStyle(colors.foreground, 12f)
+                    )
                 }
             }
         )
@@ -303,7 +319,7 @@ private fun TerminalHeaderBar(
     height: Dp,
     activeDb: String?,
     inTransaction: Boolean,
-    onTapDbBadge: () -> Unit,
+    onOpenDbExplorer: () -> Unit,
     onDecreaseFont: () -> Unit,
     onIncreaseFont: () -> Unit,
     onClear: () -> Unit,
@@ -320,26 +336,24 @@ private fun TerminalHeaderBar(
     ) {
         Text(
             text = "MySQL 5.6",
-            color = colors.foreground,
-            fontFamily = TerminalFontFamily,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Bold
+            style = terminalTextStyle(colors.foreground, 11.5f, FontWeight.Bold)
         )
         Spacer(modifier = Modifier.width(6.dp))
-        // Tappable [DB_NAME] ▾ pill opening Schema Quick-Peek sheet
+        // Tappable [DB_NAME] ▾ pill opening full-screen 2-tab DB Explorer (/dbs)
         Row(
             modifier = Modifier
                 .background(Color(0xFF181818), RoundedCornerShape(4.dp))
                 .border(1.dp, Color(0xFF333333), RoundedCornerShape(4.dp))
-                .clickable(onClick = onTapDbBadge)
+                .clickable(onClick = onOpenDbExplorer)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "[${activeDb ?: "none"}] ▾",
-                color = if (activeDb != null) colors.promptColor else colors.dimText,
-                fontFamily = TerminalFontFamily,
-                fontSize = 10.5.sp,
+                style = terminalTextStyle(
+                    color = if (activeDb != null) colors.promptColor else colors.dimText,
+                    fontSizeSp = 10.5f
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -348,10 +362,7 @@ private fun TerminalHeaderBar(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = "TX",
-                color = colors.errorText,
-                fontFamily = TerminalFontFamily,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
+                style = terminalTextStyle(colors.errorText, 9.5f, FontWeight.Bold),
                 modifier = Modifier
                     .border(1.dp, colors.errorText, RoundedCornerShape(3.dp))
                     .padding(horizontal = 3.dp, vertical = 1.dp)
@@ -359,21 +370,42 @@ private fun TerminalHeaderBar(
         }
         Spacer(modifier = Modifier.weight(1f))
 
+        // Compact [DB] button right next to A- / A+
+        Box(
+            modifier = Modifier
+                .background(Color(0xFF161E29), RoundedCornerShape(4.dp))
+                .border(1.dp, V2Colors.ExpandedBorder, RoundedCornerShape(4.dp))
+                .clickable(onClick = onOpenDbExplorer)
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = "DB",
+                style = terminalTextStyle(V2Colors.YearsText, 10.5f, FontWeight.Bold)
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+
         Box(
             modifier = Modifier
                 .clickable(onClick = onDecreaseFont)
-                .padding(horizontal = 6.dp, vertical = 3.dp)
+                .padding(horizontal = 5.dp, vertical = 3.dp)
         ) {
-            Text("A-", color = colors.foreground, fontFamily = TerminalFontFamily, fontSize = 11.5.sp)
+            Text(
+                "A-",
+                style = terminalTextStyle(colors.foreground, 11.5f)
+            )
         }
         Box(
             modifier = Modifier
                 .clickable(onClick = onIncreaseFont)
-                .padding(horizontal = 6.dp, vertical = 3.dp)
+                .padding(horizontal = 5.dp, vertical = 3.dp)
         ) {
-            Text("A+", color = colors.foreground, fontFamily = TerminalFontFamily, fontSize = 11.5.sp)
+            Text(
+                "A+",
+                style = terminalTextStyle(colors.foreground, 11.5f)
+            )
         }
-        Spacer(modifier = Modifier.width(2.dp))
+        Spacer(modifier = Modifier.width(1.dp))
         Icon(
             imageVector = Icons.Default.Delete,
             contentDescription = "Clear terminal",
@@ -396,173 +428,6 @@ private fun TerminalHeaderBar(
     HorizontalDivider(thickness = 1.dp, color = colors.divider)
 }
 
-@Composable
-private fun SchemaQuickPeekContent(
-    snapshot: DbSchemaSnapshot,
-    onUseDb: (String) -> Unit,
-    onDescribeTable: (String) -> Unit,
-    onOpenPresets: () -> Unit,
-    onClose: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = if (snapshot.activeDatabase != null) {
-                "Schema: ${snapshot.activeDatabase}"
-            } else {
-                "No Active Database"
-            },
-            color = Color.White,
-            fontFamily = TerminalFontFamily,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        if (snapshot.activeDatabase == null) {
-            if (snapshot.userDatabases.isEmpty()) {
-                Text(
-                    text = "No user databases created yet. Load a SEBA preset using '/load school' or open Study Hub.",
-                    color = V2Colors.TextSecondary,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 11.5.sp
-                )
-            } else {
-                Text(
-                    text = "Tap a database to run USE <db>;",
-                    color = V2Colors.TextSecondary,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 11.sp
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    snapshot.userDatabases.forEach { db ->
-                        Box(
-                            modifier = Modifier
-                                .background(V2Colors.Card, RoundedCornerShape(6.dp))
-                                .border(1.dp, V2Colors.CardBorder, RoundedCornerShape(6.dp))
-                                .clickable { onUseDb(db) }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                text = "USE $db;",
-                                color = V2Colors.SafeText,
-                                fontFamily = TerminalFontFamily,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .background(V2Colors.YearsBg, RoundedCornerShape(6.dp))
-                        .border(1.dp, V2Colors.ExpandedBorder, RoundedCornerShape(6.dp))
-                        .clickable(onClick = onOpenPresets)
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
-                ) {
-                    Text(
-                        text = "Open Study Hub (/menu)",
-                        color = V2Colors.YearsText,
-                        fontFamily = TerminalFontFamily,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        } else {
-            if (snapshot.tables.isEmpty()) {
-                Text(
-                    text = "This database has 0 tables yet. Run CREATE TABLE or '/load <preset>'.",
-                    color = V2Colors.TextSecondary,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 11.5.sp
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().height(260.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(snapshot.tables, key = { it.tableName }) { tbl ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(V2Colors.Card, RoundedCornerShape(8.dp))
-                                .border(1.dp, V2Colors.CardBorder, RoundedCornerShape(8.dp))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = tbl.tableName,
-                                    color = Color.White,
-                                    fontFamily = TerminalFontFamily,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .background(V2Colors.SafeBg, RoundedCornerShape(4.dp))
-                                        .border(1.dp, V2Colors.SafeBorder, RoundedCornerShape(4.dp))
-                                        .clickable { onDescribeTable(tbl.tableName) }
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "DESCRIBE",
-                                        color = V2Colors.SafeText,
-                                        fontFamily = TerminalFontFamily,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            tbl.columns.forEach { col ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = "• ${col.colName} (${col.typeSpec.displayType})",
-                                        color = V2Colors.TextPrimary,
-                                        fontFamily = TerminalFontFamily,
-                                        fontSize = 11.sp
-                                    )
-                                    if (col.isPrimaryKey) {
-                                        StatusPill("PRI", V2Colors.AmberBg, V2Colors.AmberText, V2Colors.AmberAccent.copy(alpha = 0.6f))
-                                    }
-                                    if (!col.isNullable && !col.isPrimaryKey) {
-                                        StatusPill("NN", Color(0xFF0A2430), V2Colors.InfoAccent)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.End)
-                .clickable(onClick = onClose)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-        ) {
-            Text("Close", color = V2Colors.TextSecondary, fontFamily = TerminalFontFamily, fontSize = 11.5.sp)
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AsciiOutputBlock(
@@ -578,6 +443,7 @@ fun AsciiOutputBlock(
         val textToCopy = when {
             entry.coachTip != null -> "[Coach • ${entry.coachTip.category}] ${entry.coachTip.why} ${entry.coachTip.fix}"
             entry.prompt != null -> "${entry.prompt}${entry.text}"
+            entry.tableFooter != null -> "${entry.text}\n${entry.tableFooter}"
             else -> entry.text
         }
         clipboard.setText(AnnotatedString(textToCopy))
@@ -602,24 +468,41 @@ fun AsciiOutputBlock(
     ) {
         when (entry.kind) {
             EntryKind.TABLE -> {
+                // ONLY the ASCII box scrolls horizontally — summary footer is anchored outside!
                 Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     Text(
                         text = entry.text,
-                        color = textColor,
-                        fontFamily = TerminalFontFamily,
-                        fontSize = fontSizeSp.sp,
-                        lineHeight = (fontSizeSp * 1.25f).sp,
+                        style = terminalTextStyle(
+                            color = textColor,
+                            fontSizeSp = fontSizeSp,
+                            lineHeightMultiplier = 1.32f
+                        ),
                         softWrap = false
+                    )
+                }
+                if (!entry.tableFooter.isNullOrBlank()) {
+                    Text(
+                        text = entry.tableFooter,
+                        style = terminalTextStyle(
+                            color = textColor,
+                            fontSizeSp = fontSizeSp,
+                            lineHeightMultiplier = 1.32f
+                        ),
+                        softWrap = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 1.dp, bottom = 3.dp)
                     )
                 }
             }
             EntryKind.COMMAND -> {
                 Text(
                     text = "${entry.prompt ?: "mysql> "}${entry.text}",
-                    color = textColor,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * 1.3f).sp,
+                    style = terminalTextStyle(
+                        color = textColor,
+                        fontSizeSp = fontSizeSp,
+                        lineHeightMultiplier = 1.32f
+                    ),
                     softWrap = true
                 )
             }
@@ -631,19 +514,21 @@ fun AsciiOutputBlock(
             EntryKind.ERROR -> {
                 Text(
                     text = entry.text,
-                    color = textColor,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * 1.3f).sp,
+                    style = terminalTextStyle(
+                        color = textColor,
+                        fontSizeSp = fontSizeSp,
+                        lineHeightMultiplier = 1.32f
+                    ),
                     softWrap = true
                 )
                 if (!coachModeEnabled && !entry.hint.isNullOrBlank()) {
                     Text(
                         text = "[Hint] ${entry.hint}",
-                        color = colors.hintText,
-                        fontFamily = TerminalFontFamily,
-                        fontSize = (fontSizeSp - 1f).coerceAtLeast(10f).sp,
-                        lineHeight = (fontSizeSp * 1.25f).sp,
+                        style = terminalTextStyle(
+                            color = colors.hintText,
+                            fontSizeSp = (fontSizeSp - 1f).coerceAtLeast(10f),
+                            lineHeightMultiplier = 1.32f
+                        ),
                         modifier = Modifier.padding(top = 1.dp, bottom = 3.dp)
                     )
                 }
@@ -651,10 +536,11 @@ fun AsciiOutputBlock(
             else -> {
                 Text(
                     text = entry.text,
-                    color = textColor,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * 1.3f).sp,
+                    style = terminalTextStyle(
+                        color = textColor,
+                        fontSizeSp = fontSizeSp,
+                        lineHeightMultiplier = 1.32f
+                    ),
                     softWrap = true
                 )
             }
@@ -669,7 +555,7 @@ private fun CoachTipCard(tip: CoachTip, fontSizeSp: Float) {
         CoachSeverity.EXAM_TRAP -> V2Colors.TrapText
         CoachSeverity.INFO -> V2Colors.InfoAccent
     }
-    val tipSize = (fontSizeSp - 1f).coerceAtLeast(10f).sp
+    val tipSizeSp = (fontSizeSp - 1f).coerceAtLeast(10f)
 
     Row(
         modifier = Modifier
@@ -694,32 +580,20 @@ private fun CoachTipCard(tip: CoachTip, fontSizeSp: Float) {
         ) {
             Text(
                 text = "[Coach • ${tip.category}]",
-                color = accent,
-                fontFamily = TerminalFontFamily,
-                fontSize = tipSize,
-                fontWeight = FontWeight.Bold
+                style = terminalTextStyle(accent, tipSizeSp, FontWeight.Bold)
             )
             Text(
                 text = "Why: ${tip.why}",
-                color = V2Colors.TextPrimary,
-                fontFamily = TerminalFontFamily,
-                fontSize = tipSize,
-                lineHeight = (tipSize.value * 1.3f).sp
+                style = terminalTextStyle(V2Colors.TextPrimary, tipSizeSp)
             )
             Text(
                 text = "Fix: ${tip.fix}",
-                color = V2Colors.TextPrimary,
-                fontFamily = TerminalFontFamily,
-                fontSize = tipSize,
-                lineHeight = (tipSize.value * 1.3f).sp
+                style = terminalTextStyle(V2Colors.TextPrimary, tipSizeSp)
             )
             if (!tip.example.isNullOrBlank()) {
                 Text(
                     text = "Example: ${tip.example}",
-                    color = V2Colors.SafeText,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = tipSize,
-                    lineHeight = (tipSize.value * 1.3f).sp
+                    style = terminalTextStyle(V2Colors.SafeText, tipSizeSp)
                 )
             }
         }
@@ -746,18 +620,13 @@ private fun PromptInputRow(
     ) {
         Text(
             text = prompt,
-            color = colors.promptColor,
-            fontFamily = TerminalFontFamily,
-            fontSize = fontSizeSp.sp,
-            fontWeight = FontWeight.Bold
+            style = terminalTextStyle(colors.promptColor, fontSizeSp, FontWeight.Bold)
         )
         Box(modifier = Modifier.weight(1f)) {
             if (value.text.isEmpty()) {
                 Text(
                     text = "_",
-                    color = colors.dimText,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = fontSizeSp.sp
+                    style = terminalTextStyle(colors.dimText, fontSizeSp)
                 )
             }
             // Compose UI >= 1.7.0 (compose-bom:2024.12.01 -> ui 1.7.6):
@@ -777,11 +646,7 @@ private fun PromptInputRow(
                     value = value,
                     onValueChange = onValueChange,
                     singleLine = true,
-                    textStyle = TextStyle(
-                        color = colors.foreground,
-                        fontFamily = TerminalFontFamily,
-                        fontSize = fontSizeSp.sp
-                    ),
+                    textStyle = terminalTextStyle(colors.foreground, fontSizeSp),
                     cursorBrush = SolidColor(colors.promptColor),
                     keyboardOptions = KeyboardOptions(
                         autoCorrectEnabled = false,
@@ -864,10 +729,7 @@ fun SqlAccessoryBar(
             ) {
                 Text(
                     text = "\\c",
-                    color = V2Colors.AmberText,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
+                    style = terminalTextStyle(V2Colors.AmberText, 11.5f, FontWeight.Bold)
                 )
             }
             Box(
@@ -880,10 +742,7 @@ fun SqlAccessoryBar(
             ) {
                 Text(
                     text = "RUN",
-                    color = V2Colors.SafeText,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
+                    style = terminalTextStyle(V2Colors.SafeText, 11.5f, FontWeight.Bold)
                 )
             }
         }
@@ -906,10 +765,7 @@ private fun AccessoryKey(
     ) {
         Text(
             text = label,
-            color = colors.foreground,
-            fontFamily = TerminalFontFamily,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium
+            style = terminalTextStyle(colors.foreground, 11.5f, FontWeight.Medium)
         )
     }
 }

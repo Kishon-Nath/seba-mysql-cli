@@ -6,7 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.seba.mysqlcli.R
 
 enum class TerminalThemeId(val displayName: String) {
     CLASSIC_WHITE("Classic White"),
@@ -83,7 +88,37 @@ object TerminalPalettes {
 }
 
 val LocalTerminalColors = staticCompositionLocalOf { TerminalPalettes.ClassicWhite }
-val TerminalFontFamily: FontFamily = FontFamily.Monospace
+
+/**
+ * Bundled strictly fixed-width TrueType font (DejaVu Sans Mono Regular + Bold).
+ * Prevents Android OEM skins (ColorOS, MIUI, OneUI, FunTouchOS) from overriding
+ * FontFamily.Monospace with a proportional system font.
+ */
+val TerminalMonoFont: FontFamily = FontFamily(
+    Font(R.font.terminal_mono, FontWeight.Normal),
+    Font(R.font.terminal_mono_bold, FontWeight.Bold)
+)
+
+/** Alias keeping existing call sites pointing to the bundled fixed-width TTF font. */
+val TerminalFontFamily: FontFamily = TerminalMonoFont
+
+/** Disables ligatures (--, ->, !=) and locks tabular equal-width digits 0-9. */
+const val TERMINAL_FONT_FEATURES: String = "liga 0, calt 0, dlig 0, tnum 1"
+
+fun terminalTextStyle(
+    color: Color,
+    fontSizeSp: Float,
+    fontWeight: FontWeight = FontWeight.Normal,
+    lineHeightMultiplier: Float = 1.32f
+): TextStyle = TextStyle(
+    color = color,
+    fontFamily = TerminalMonoFont,
+    fontWeight = fontWeight,
+    fontSize = fontSizeSp.sp,
+    letterSpacing = 0.sp,
+    fontFeatureSettings = TERMINAL_FONT_FEATURES,
+    lineHeight = (fontSizeSp * lineHeightMultiplier).sp
+)
 
 @Composable
 fun MySqlCliTheme(

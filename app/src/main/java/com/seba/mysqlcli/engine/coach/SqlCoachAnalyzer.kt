@@ -12,6 +12,15 @@ import kotlin.math.min
  */
 object SqlCoachAnalyzer {
 
+    /** Strict statement-starter verb list ONLY for Word 1 (never BY, FROM, WHERE, etc.). */
+    private val STARTER_KEYWORDS = listOf(
+        "SELECT", "CREATE", "USE", "SHOW", "DESCRIBE", "DESC", "INSERT", "UPDATE",
+        "DELETE", "ALTER", "DROP", "TRUNCATE", "START", "BEGIN", "COMMIT", "ROLLBACK",
+        "SAVEPOINT", "HELP", "EXIT", "QUIT"
+    )
+
+    private val STARTER_KEYWORD_SET = STARTER_KEYWORDS.toSet()
+
     private val OFFICIAL_KEYWORDS = listOf(
         "SELECT", "FROM", "WHERE", "CREATE", "DATABASE", "DATABASES", "TABLE", "TABLES",
         "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "ALTER", "ADD", "MODIFY",
@@ -26,6 +35,10 @@ object SqlCoachAnalyzer {
         "VERSION", "DATABASE", "USER", "CURRENT_USER", "CURDATE", "CURRENT_DATE", "NOW", "SYSDATE"
     )
 
+    private val DELETE_STAR_REGEX = Regex("""^\s*DELETE\s+\*\s+FROM\b""", RegexOption.IGNORE_CASE)
+    private val MISSING_CREATE_REGEX = Regex("""^\s*(TABLE|DATABASE)\s+([A-Za-z0-9_]+)""", RegexOption.IGNORE_CASE)
+    private val INVALID_SHOW_REGEX = Regex("""^\s*SHOW\s+([A-Za-z0-9_]+)""", RegexOption.IGNORE_CASE)
+
     private val INDIAN_DATE_REGEX = Regex("""'\s*(\d{1,2})[-/](\d{1,2})[-/](\d{4})\s*'""")
     private val DATE_IN_ERROR_REGEX = Regex("""Incorrect date value:\s*'([^']*)'""", RegexOption.IGNORE_CASE)
     private val UNKNOWN_COL_REGEX = Regex("""Unknown column\s*'([^']*)'""", RegexOption.IGNORE_CASE)
@@ -36,7 +49,7 @@ object SqlCoachAnalyzer {
     private val COMPARISON_OPS = setOf("=", "!=", "<>", "<", ">", "<=", ">=")
     private val COMPARISON_WORDS = setOf("LIKE", "BETWEEN", "IS", "IN")
 
-    private val APP_COMMANDS = listOf("/menu", "/help", "/load", "/clear", "/reset")
+    private val APP_COMMANDS = listOf("/menu", "/help", "/dbs", "/load", "/clear", "/reset")
 
     fun diagnoseError(
         rawSql: String,
@@ -45,11 +58,11 @@ object SqlCoachAnalyzer {
         activeDb: String?,
         availableDbs: List<String>,
         tablesInActiveDb: List<String>,
-        tableColumnsMap: Map<String, List<String>>
+        tableColumnsMap: Map<String, List<String>>,
+        allDbTablesMap: Map<String, List<String>> = emptyMap()
     ): CoachTip? {
         val trimmed = rawSql.trim()
         val trimmedNoSemi = trimmed.trimEnd(';').trim()
-        val upperSql = trimmedNoSemi.uppercase(Locale.ROOT)
         val tokens = SqlTokenizer.tokenize(trimmedNoSemi)
 
         // Rule 2: Indian Date Format Mistake (DD-MM-YYYY or DD/MM/YYYY)
@@ -76,18 +89,63 @@ object SqlCoachAnalyzer {
             }
         }
 
-        // Rule 1: Unclosed Quotes / Unmatched Parentheses (Run FIRST on ERROR 1064)
+        // Priority syntax checks on ERROR 1064
         if (errorCode == 1064) {
+            // Rule A — DELETE * FROM (checked BEFORE generic 1064 handling!)
+            if (DELETE_STAR_REGEX.containsMatchIn(trimmedNoSemi)) {
+                return CoachTip(
+                    category = "DELETE Syntax",
+                    severity = CoachSeverity.ERROR_FIX,
+                    why = "In SQL, DELETE removes entire rows, so you must NOT write '*' after DELETE.",
+                    fix = "Remove '*' and write: DELETE FROM <table_name> WHERE <condition>;",
+                    example = "DELETE FROM student WHERE Section = 'A';"
+                )
+            }
+
+            // Rule 1: Unclosed Quotes / Unmatched Parentheses
             checkUnclosedQuotesOrParens(trimmedNoSemi)?.let { return it }
 
             // Rule 7: App Custom Command Typo
             checkAppCommandTypo(trimmedNoSemi)?.let { return it }
 
+            // Rule B — Missing CREATE (TABLE ... or DATABASE ...)
+            MISSING_CREATE_REGEX.find(trimmedNoSemi)?.let { match ->
+                val objType = match.groupValues[1].uppercase(Locale.ROOT)
+                val objName = match.groupValues[2]
+                val example = if (objType == "TABLE") {
+                    "CREATE TABLE $objName (ID INT PRIMARY KEY, Name VARCHAR(20));"
+                } else {
+                    "CREATE DATABASE $objName;"
+                }
+                return CoachTip(
+                    category = "Missing CREATE",
+                    severity = CoachSeverity.ERROR_FIX,
+                    why = "You forgot the 'CREATE' keyword before $objType.",
+                    fix = "Start with 'CREATE $objType <name> ...'",
+                    example = example
+                )
+            }
+
+            // Rule C — Invalid SHOW <target>
+            INVALID_SHOW_REGEX.find(trimmedNoSemi)?.let { match ->
+                val target = match.groupValues[1]
+                val upperTarget = target.uppercase(Locale.ROOT)
+                if (upperTarget != "DATABASES" && upperTarget != "SCHEMAS" && upperTarget != "TABLES") {
+                    return CoachTip(
+                        category = "SHOW Syntax",
+                        severity = CoachSeverity.ERROR_FIX,
+                        why = "'SHOW' only lists databases ('SHOW DATABASES;') or tables ('SHOW TABLES;').",
+                        fix = "To view rows inside '$target' use SELECT; to view its column structure use DESCRIBE.",
+                        example = "SELECT * FROM $target;  -- or: DESCRIBE $target;"
+                    )
+                }
+            }
+
             // Rule 3: ALTER TABLE MODIFY vs CHANGE Confusion
             checkAlterModifyVsChange(tokens)?.let { return it }
 
-            // Rule 4: DELETE * FROM & UPDATE Missing SET
-            checkDeleteStarOrUpdateNoSet(tokens)?.let { return it }
+            // Rule 4: UPDATE Missing SET
+            checkUpdateNoSet(tokens)?.let { return it }
 
             // Rule 5: Textbook p. 114 Missing WHERE <col> Before BETWEEN
             checkMissingWhereBeforeBetween(tokens)?.let { return it }
@@ -173,10 +231,29 @@ object SqlCoachAnalyzer {
             }
         }
 
-        // Rule 9: Fuzzy Table Name Typo (ERROR 1146)
+        // Rule F & Rule 9: Cross-Database Detection -> Fuzzy Table Name Typo (ERROR 1146)
         if (errorCode == 1146) {
             val badTable = UNKNOWN_TBL_REGEX.find(errorMessage)?.groupValues?.get(1)
                 ?: extractTargetTable(tokens) ?: ""
+
+            // Rule F: Check if table exists in ANOTHER local DB first!
+            if (badTable.isNotBlank() && allDbTablesMap.isNotEmpty()) {
+                val otherDbMatch = allDbTablesMap.entries.firstOrNull { (dbName, tbls) ->
+                    (activeDb == null || !dbName.equals(activeDb, ignoreCase = true)) &&
+                        tbls.any { it.equals(badTable, ignoreCase = true) }
+                }?.key
+                if (otherDbMatch != null) {
+                    return CoachTip(
+                        category = "Wrong Database",
+                        severity = CoachSeverity.ERROR_FIX,
+                        why = "Table '$badTable' does not exist in '${activeDb ?: "none"}', but it EXISTS in database '$otherDbMatch'!",
+                        fix = "Switch to '$otherDbMatch' first using 'USE $otherDbMatch;' (or switch via DB Explorer '/dbs').",
+                        example = "USE $otherDbMatch;"
+                    )
+                }
+            }
+
+            // Rule 9: Fuzzy match inside active DB
             val closest = findClosest(badTable, tablesInActiveDb, maxDist = 2)
             val availableMsg = if (tablesInActiveDb.isEmpty()) {
                 "Database '${activeDb ?: ""}' has 0 tables yet. Create a table or run '/load school'."
@@ -199,7 +276,6 @@ object SqlCoachAnalyzer {
 
         // Rules 6, 8, 10 on ERROR 1054 (Unknown column)
         if (errorCode == 1054) {
-            // Rule 6: Missing FROM <table> in SELECT
             checkMissingFromInSelect(tokens, tablesInActiveDb)?.let { return it }
 
             val badCol = UNKNOWN_COL_REGEX.find(errorMessage)?.groupValues?.get(1) ?: ""
@@ -207,7 +283,6 @@ object SqlCoachAnalyzer {
             val cols = resolveColumnsForTable(tbl, tableColumnsMap) ?: emptyList()
             val closestCol = findClosest(badCol, cols, maxDist = 2)
 
-            // Rule 8: Missing quotes around text value (RHS of =, !=, <>, LIKE, or inside VALUES)
             if (closestCol == null && isLikelyUnquotedLiteral(badCol, tokens)) {
                 return CoachTip(
                     category = "Missing Quotes",
@@ -218,7 +293,6 @@ object SqlCoachAnalyzer {
                 )
             }
 
-            // Rule 10: Fuzzy Column Name Typo
             val colListText = if (cols.isNotEmpty()) {
                 "Actual columns in '$tbl': ${cols.joinToString(", ")}."
             } else {
@@ -238,9 +312,9 @@ object SqlCoachAnalyzer {
             )
         }
 
-        // Rule 11: Fuzzy SQL Keyword Typo (ONLY on ERROR 1064, after rules 1–8 don't match)
+        // Rule D — Strict Statement-Starter Fuzzy Matching (NEVER suggest BY for hl!)
         if (errorCode == 1064) {
-            checkFuzzyKeywordTypo(tokens, upperSql)?.let { return it }
+            checkStrictKeywordTypo(tokens)?.let { return it }
         }
 
         return null
@@ -258,7 +332,7 @@ object SqlCoachAnalyzer {
         if (tokens.isEmpty()) return null
         val verb = tokens[0].value.uppercase(Locale.ROOT)
 
-        // Rule 13: SEBA OR / AND Bare-Literal Exam Trap (HIGHEST priority silent trap)
+        // Rule E — Dynamic Column in SEBA OR / AND Bare-Literal Exam Trap
         if (verb in setOf("SELECT", "UPDATE", "DELETE")) {
             checkBareLiteralAfterOrAnd(tokens)?.let { return it }
         }
@@ -282,10 +356,9 @@ object SqlCoachAnalyzer {
             }
         }
 
-        // Rule 14: Smart Empty set Coaching (on successful SELECT returning 0 rows)
+        // Rule 14: Smart Empty set Coaching
         if (verb == "SELECT" && rowCount == 0 && hasTopLevelKeyword(tokens, "FROM")) {
             val tbl = extractTargetTable(tokens) ?: "table_name"
-            // Case A: Table itself currently has 0 total rows
             if (tableTotalRowCount == 0) {
                 return CoachTip(
                     category = "Empty Table",
@@ -295,7 +368,6 @@ object SqlCoachAnalyzer {
                     example = "INSERT INTO $tbl VALUES (...);"
                 )
             }
-            // Case B: Query uses LIKE '<pattern>' with NO % and NO _
             val likeLiteral = findLikePatternWithoutWildcards(tokens)
             if (likeLiteral != null) {
                 return CoachTip(
@@ -306,7 +378,6 @@ object SqlCoachAnalyzer {
                     example = "LIKE '${likeLiteral.take(1)}%'"
                 )
             }
-            // Case C: Query has a WHERE clause
             if (hasTopLevelKeyword(tokens, "WHERE")) {
                 return CoachTip(
                     category = "No Matching Rows",
@@ -409,7 +480,6 @@ object SqlCoachAnalyzer {
         val actionIdx = 3
         val actionTok = tokens.getOrNull(actionIdx) ?: return null
 
-        // ALTER TABLE tbl MODIFY oldCol newCol TYPE ...
         if (actionTok.isKeyword("MODIFY")) {
             var idx = actionIdx + 1
             if (tokens.getOrNull(idx)?.isKeyword("COLUMN") == true) idx++
@@ -433,7 +503,6 @@ object SqlCoachAnalyzer {
             }
         }
 
-        // ALTER TABLE tbl CHANGE col TYPE ... (forgot new column name!)
         if (actionTok.isKeyword("CHANGE")) {
             var idx = actionIdx + 1
             if (tokens.getOrNull(idx)?.isKeyword("COLUMN") == true) idx++
@@ -456,20 +525,7 @@ object SqlCoachAnalyzer {
         return null
     }
 
-    private fun checkDeleteStarOrUpdateNoSet(tokens: List<Token>): CoachTip? {
-        if (tokens.size >= 3 &&
-            tokens[0].isKeyword("DELETE") &&
-            tokens[1].isSymbol("*") &&
-            tokens[2].isKeyword("FROM")
-        ) {
-            return CoachTip(
-                category = "DELETE Syntax",
-                severity = CoachSeverity.ERROR_FIX,
-                why = "Do not put '*' in DELETE.",
-                fix = "Write DELETE FROM table_name WHERE condition; without '*'.",
-                example = "DELETE FROM table_name WHERE condition;"
-            )
-        }
+    private fun checkUpdateNoSet(tokens: List<Token>): CoachTip? {
         if (tokens.size >= 2 && tokens[0].isKeyword("UPDATE")) {
             val hasSet = tokens.any { it.isKeyword("SET") }
             if (!hasSet) {
@@ -508,7 +564,6 @@ object SqlCoachAnalyzer {
         if (tokens.isEmpty() || !tokens[0].isKeyword("SELECT")) return null
         if (hasTopLevelKeyword(tokens, "FROM")) return null
 
-        // Exclude built-in no-FROM functions like SELECT VERSION();
         val exprTokens = tokens.drop(1)
         if (exprTokens.isEmpty()) return null
 
@@ -517,7 +572,6 @@ object SqlCoachAnalyzer {
             return null
         }
 
-        // Exclude pure constant math / literal SELECTs like SELECT 2 + 2; or SELECT 'hi';
         val hasIdentifierOrAgg = exprTokens.any { tok ->
             tok.type == TokenType.WORD && tok.value.uppercase(Locale.ROOT) !in setOf("TRUE", "FALSE", "NULL", "AS", "DIV", "MOD", "AND", "OR", "NOT")
         }
@@ -537,7 +591,7 @@ object SqlCoachAnalyzer {
         val clean = sql.trim().trimEnd(';').trim()
         val lower = clean.lowercase(Locale.ROOT)
         val firstWord = lower.split(Regex("\\s+")).firstOrNull().orEmpty()
-        val exactBare = firstWord in setOf("menu", "\\menu", "load", "reset", "clear")
+        val exactBare = firstWord in setOf("menu", "\\menu", "load", "reset", "clear", "dbs", "\\dbs")
         val fuzzySlash = firstWord.startsWith("/") && firstWord !in APP_COMMANDS &&
             APP_COMMANDS.any { levenshtein(firstWord, it) in 1..2 }
         if (exactBare || fuzzySlash) {
@@ -545,7 +599,7 @@ object SqlCoachAnalyzer {
                 category = "App Command",
                 severity = CoachSeverity.INFO,
                 why = "Custom app commands start with '/'.",
-                fix = "Type '/menu' for SEBA Study Hub, '/help' for Command Guide, or '/load school' for presets.",
+                fix = "Type '/menu' for SEBA Study Hub, '/help' for Command Guide, '/dbs' for DB Explorer, or '/load school' for presets.",
                 example = "/menu"
             )
         }
@@ -558,13 +612,11 @@ object SqlCoachAnalyzer {
         if (idx == -1) return false
         val prev = tokens.getOrNull(idx - 1) ?: return false
 
-        // RHS of =, !=, <>, LIKE
         if ((prev.type == TokenType.SYMBOL && prev.value in setOf("=", "!=", "<>")) ||
             prev.isKeyword("LIKE")
         ) {
             return true
         }
-        // Inside VALUES (...)
         val valuesIdx = tokens.indexOfFirst { it.isKeyword("VALUES") || it.isKeyword("VALUE") }
         if (valuesIdx != -1 && idx > valuesIdx) {
             return true
@@ -572,38 +624,59 @@ object SqlCoachAnalyzer {
         return false
     }
 
-    private fun checkFuzzyKeywordTypo(tokens: List<Token>, upperSql: String): CoachTip? {
-        if (tokens.isEmpty() || upperSql.isEmpty()) return null
+    /**
+     * Rule D: Strict Statement-Starter Fuzzy Matching.
+     * - Word 1 is ONLY matched against `STARTER_KEYWORDS` (never clause words like BY/FROM/KEY).
+     * - length < 3: NEVER fuzzy-match -> emits `Unknown Command`.
+     * - length == 3: allow Levenshtein distance == 1 only (e.g. SHW -> SHOW).
+     * - length >= 4: allow Levenshtein distance <= 2 (e.g. SELEC -> SELECT).
+     */
+    private fun checkStrictKeywordTypo(tokens: List<Token>): CoachTip? {
+        if (tokens.isEmpty()) return null
         val verb = tokens[0]
         if (verb.type == TokenType.WORD) {
             val upper = verb.value.uppercase(Locale.ROOT)
-            if (upper !in OFFICIAL_KEYWORD_SET) {
-                val match = findClosest(upper, OFFICIAL_KEYWORDS, maxDist = 2)
-                if (match != null) {
-                    return CoachTip(
+            if (upper !in STARTER_KEYWORD_SET) {
+                val maxDist = when {
+                    upper.length < 3 -> 0
+                    upper.length == 3 -> 1
+                    else -> 2
+                }
+                val match = if (maxDist > 0) findClosest(upper, STARTER_KEYWORDS, maxDist = maxDist) else null
+                return if (match != null) {
+                    CoachTip(
                         category = "Keyword Typo",
                         severity = CoachSeverity.ERROR_FIX,
                         why = "'${verb.value}' is not a valid SQL keyword.",
                         fix = "Did you mean '$match'?",
                         example = "$match ..."
                     )
+                } else {
+                    CoachTip(
+                        category = "Unknown Command",
+                        severity = CoachSeverity.ERROR_FIX,
+                        why = "'${verb.value}' is not a valid MySQL command.",
+                        fix = "Start with an official SQL keyword like SELECT, CREATE, SHOW, USE, or DESCRIBE — or type '/help' to browse all commands.",
+                        example = "SHOW DATABASES;"
+                    )
                 }
             }
         }
-        // Check clause positions (e.g., FRMO, WHRE, TABEL, DATABSE, VALUS, MODFIY, CHNAGE, ORDR)
+
+        // Clause-position checks ONLY when Word 1 is a valid starter keyword
         for (i in 1 until tokens.size) {
             val tok = tokens[i]
             if (tok.type != TokenType.WORD) continue
             val upper = tok.value.uppercase(Locale.ROOT)
-            if (upper in OFFICIAL_KEYWORD_SET) continue
-            // Only flag words in likely keyword positions (right after table/verb/clause markers)
+            if (upper in OFFICIAL_KEYWORD_SET || upper.length < 3) continue
             val prev = tokens[i - 1]
             val likelyKeywordSlot = (i == 1 && verb.value.uppercase(Locale.ROOT) in setOf("CREATE", "DROP", "SHOW", "ALTER", "INSERT", "START", "RELEASE")) ||
                 (prev.isSymbol("*") && verb.isKeyword("SELECT")) ||
                 (prev.isKeyword("ORDER") || prev.isKeyword("GROUP") || prev.isKeyword("ALTER") || prev.isKeyword("PRIMARY")) ||
                 (i >= 3 && verb.isKeyword("SELECT") && prev.type == TokenType.WORD)
             if (likelyKeywordSlot) {
-                val match = findClosest(upper, OFFICIAL_KEYWORDS, maxDist = 2)
+                val maxDist = if (upper.length == 3) 1 else 2
+                val match = findClosest(upper, OFFICIAL_KEYWORDS, maxDist = maxDist)
                 if (match != null && match != upper) {
                     return CoachTip(
                         category = "Keyword Typo",
@@ -617,13 +690,16 @@ object SqlCoachAnalyzer {
         return null
     }
 
+    /**
+     * Rule E: Dynamically extracts actual `(col, op, v1)` preceding `OR/AND <bare literal>`
+     * so examples never hardcode `Section` when the user queried `TotalMarks`.
+     */
     private fun checkBareLiteralAfterOrAnd(tokens: List<Token>): CoachTip? {
         val whereIdx = tokens.indexOfFirst { it.isKeyword("WHERE") }
         if (whereIdx == -1) return null
         for (i in whereIdx + 1 until tokens.size - 1) {
             val op = tokens[i]
             if (op.isKeyword("OR") || op.isKeyword("AND")) {
-                // Skip BETWEEN low AND high
                 if (op.isKeyword("AND") && isPartOfBetween(tokens, i)) continue
                 val nextTok = tokens[i + 1]
                 val isBareLiteral = nextTok.type in setOf(
@@ -639,13 +715,22 @@ object SqlCoachAnalyzer {
                             (after.isKeyword("NOT") && tokens.getOrNull(i + 3)?.value?.uppercase(Locale.ROOT) in COMPARISON_WORDS)
                         )
                     if (!isFollowedByComparison) {
-                        val kw = op.value.uppercase(Locale.ROOT)
+                        val logic = op.value.uppercase(Locale.ROOT)
+                        val v2 = nextTok.raw
+                        // Walk backwards to grab the nearest `<col> <cmpOp> <v1>` before OR/AND
+                        val prevTriple = findPreviousComparisonTriple(tokens, whereIdx, i)
+                        val example = if (prevTriple != null) {
+                            val (col, cmpOp, v1) = prevTriple
+                            "WHERE $col $cmpOp $v1 $logic $col = $v2;"
+                        } else {
+                            "WHERE col = val1 $logic col = $v2;"
+                        }
                         return CoachTip(
                             category = "SEBA Exam Trap",
                             severity = CoachSeverity.EXAM_TRAP,
-                            why = "You wrote '$kw ${nextTok.raw}' without repeating the column name! In SQL this gives silent wrong results.",
-                            fix = "Always repeat the column name on both sides: WHERE <col> = <v1> $kw <col> = <v2>;",
-                            example = "WHERE Section = 'A' $kw Section = ${nextTok.raw};"
+                            why = "You wrote '$logic $v2' without repeating the column name! In SQL this gives silent wrong results.",
+                            fix = "Always repeat the column name on both sides: WHERE <col> = <v1> $logic <col> = <v2>;",
+                            example = example
                         )
                     }
                 }
@@ -654,8 +739,28 @@ object SqlCoachAnalyzer {
         return null
     }
 
+    private fun findPreviousComparisonTriple(
+        tokens: List<Token>,
+        whereIdx: Int,
+        logicIdx: Int
+    ): Triple<String, String, String>? {
+        var j = logicIdx - 1
+        while (j >= whereIdx + 3) {
+            val valTok = tokens[j]
+            val opTok = tokens[j - 1]
+            val colTok = tokens[j - 2]
+            val isOp = (opTok.type == TokenType.SYMBOL && opTok.value in COMPARISON_OPS) || opTok.isKeyword("LIKE")
+            val isCol = colTok.type == TokenType.WORD || colTok.type == TokenType.BACKTICK
+            val isVal = valTok.type in setOf(TokenType.STRING, TokenType.DOUBLE_QUOTED, TokenType.NUMBER, TokenType.WORD)
+            if (isOp && isCol && isVal) {
+                return Triple(colTok.value, opTok.raw, valTok.raw)
+            }
+            j--
+        }
+        return null
+    }
+
     private fun isPartOfBetween(tokens: List<Token>, andIdx: Int): Boolean {
-        // Walk backwards up to 4 tokens looking for BETWEEN without hitting WHERE/OR/AND
         var j = andIdx - 1
         var steps = 0
         while (j >= 0 && steps < 4) {

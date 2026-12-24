@@ -2,6 +2,7 @@ package com.seba.mysqlcli.ui.terminal
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.seba.mysqlcli.data.explorer.DbExplorerSnapshot
 import com.seba.mysqlcli.data.presets.SebaPreset
 import com.seba.mysqlcli.data.presets.SebaPresets
 import com.seba.mysqlcli.data.study.TryActionType
@@ -9,7 +10,7 @@ import com.seba.mysqlcli.data.study.TryTerminalAction
 import com.seba.mysqlcli.engine.coach.CoachSeverity
 import com.seba.mysqlcli.engine.coach.CoachTip
 import com.seba.mysqlcli.engine.coach.SqlCoachAnalyzer
-import com.seba.mysqlcli.engine.executor.DbSchemaSnapshot
+import com.seba.mysqlcli.engine.executor.CommandOutput
 import com.seba.mysqlcli.engine.executor.MysqlEngine
 import com.seba.mysqlcli.engine.lexer.SqlTokenizer
 import com.seba.mysqlcli.ui.theme.TerminalThemeId
@@ -27,6 +28,7 @@ sealed interface AppScreen {
     data object TextbookExercises : AppScreen
     data object ImportantTopics : AppScreen
     data object HslcImportant : AppScreen
+    data object DbExplorer : AppScreen
 }
 
 enum class EntryKind {
@@ -45,7 +47,8 @@ data class TerminalEntry(
     val text: String,
     val prompt: String? = null,
     val hint: String? = null,
-    val coachTip: CoachTip? = null
+    val coachTip: CoachTip? = null,
+    val tableFooter: String? = null
 )
 
 data class TerminalUiState(
@@ -60,8 +63,10 @@ data class TerminalUiState(
     val coachModeEnabled: Boolean = true,
     val navStack: List<AppScreen> = listOf(AppScreen.Terminal),
     val showResetConfirmDialog: Boolean = false,
-    val showSchemaSheet: Boolean = false,
-    val schemaSnapshot: DbSchemaSnapshot = DbSchemaSnapshot(null, emptyList(), emptyList()),
+    // 2-Tab DB Explorer (/dbs) state preserved across rotation
+    val dbExplorerTab: Int = 0,
+    val dbExplorerFilter: String? = null,
+    val dbExplorerSnapshot: DbExplorerSnapshot = DbExplorerSnapshot(null, emptyList(), emptyMap()),
     // Persistent search, tab, and expand states across rotation
     val helpSearchQuery: String = "",
     val helpSelectedTab: Int = 0,
@@ -82,9 +87,9 @@ data class TerminalUiState(
 }
 
 /**
- * Pure Kotlin state machine powering `TerminalViewModel` so all V2 input rules,
- * slash commands, `SqlCoachAnalyzer` integration, `/load` resets, and `TryTerminalAction`
- * workflows can be tested directly on the JVM with `JdbcSqliteDriver`.
+ * Pure Kotlin state machine powering `TerminalViewModel` so all V2-C input rules,
+ * slash commands, `SqlCoachAnalyzer` integration, `/dbs` DB Explorer actions,
+ * SQL echoing, and `exit;` lifecycle can be tested end-to-end on JVM.
  */
 class TerminalSessionController(
     val engine: MysqlEngine,
@@ -103,7 +108,7 @@ class TerminalSessionController(
 
     private val _uiState = MutableStateFlow(
         TerminalUiState(
-            fontSizeSp = initialFontSize.coerceIn(11f, 18f),
+            fontSizeSp = initialFontSize.coerceIn(MIN_FONT_SP, MAX_FONT_SP),
             themeId = initialThemeId,
             coachModeEnabled = initialCoachEnabled
         )
@@ -140,11 +145,37 @@ class TerminalSessionController(
         _uiState.update { it.copy(showResetConfirmDialog = show) }
     }
 
-    fun setShowSchemaSheet(show: Boolean, snapshot: DbSchemaSnapshot? = null) {
+    fun updateDbExplorerTab(tab: Int) = _uiState.update { it.copy(dbExplorerTab = tab) }
+    fun updateDbExplorerFilter(db: String?) = _uiState.update { it.copy(dbExplorerFilter = db) }
+
+    fun openDbExplorerNow(initialTab: Int? = null, dbFilter: String? = null) {
+        refreshDbExplorerSnapshot()
         _uiState.update { state ->
+            val nextStack = if (state.navStack.lastOrNull() == AppScreen.DbExplorer) {
+                state.navStack
+            } else {
+                state.navStack + AppScreen.DbExplorer
+            }
             state.copy(
-                showSchemaSheet = show,
-                schemaSnapshot = snapshot ?: state.schemaSnapshot
+                navStack = nextStack,
+                dbExplorerTab = initialTab ?: state.dbExplorerTab,
+                dbExplorerFilter = if (initialTab == 1) dbFilter else state.dbExplorerFilter
+            )
+        }
+    }
+
+    fun refreshDbExplorerSnapshot() {
+        val snap = engine.buildDbExplorerSnapshot()
+        _uiState.update { state ->
+            val validFilter = if (state.dbExplorerFilter != null &&
+                snap.databases.any { !it.isSystem && it.name.equals(state.dbExplorerFilter, ignoreCase = true) }
+            ) {
+                state.dbExplorerFilter
+            } else null
+            state.copy(
+                activeDatabase = snap.activeDatabase,
+                dbExplorerSnapshot = snap,
+                dbExplorerFilter = validFilter
             )
         }
     }
@@ -232,21 +263,29 @@ class TerminalSessionController(
         appendEntry(EntryKind.INFO, "[Cleared current statement]")
     }
 
+    fun startNewSession() {
+        _uiState.update {
+            it.copy(
+                isSessionEnded = false,
+                pendingBuffer = "",
+                activeDatabase = engine.activeDatabase,
+                inputFieldValue = TextFieldValue("", TextRange.Zero, composition = null)
+            )
+        }
+        appendEntry(EntryKind.BANNER, WELCOME_BANNER)
+    }
+
     // -------------------------------------------------------------------------
     // Core Submit State Machine (Priorities 1–6)
     // -------------------------------------------------------------------------
 
     sealed class SubmitPlan {
         data object Done : SubmitPlan()
+        data object OpenDbExplorer : SubmitPlan()
         data class LoadPreset(val preset: SebaPreset) : SubmitPlan()
         data class ExecuteStatements(val statements: List<String>) : SubmitPlan()
     }
 
-    /**
-     * Processes the live `inputFieldValue` synchronously for Priorities 1–5 and returns
-     * either `Done`, `LoadPreset`, or `ExecuteStatements` so `TerminalViewModel` can run
-     * database calls off the main thread while tests can execute them inline.
-     */
     fun prepareSubmitLine(forceRunWithSemicolon: Boolean = false): SubmitPlan {
         val stateBefore = _uiState.value
         val rawLine = stateBefore.inputFieldValue.text
@@ -259,7 +298,7 @@ class TerminalSessionController(
         val trimmed = rawLine.trim()
         val slashCmd = trimmed.removeSuffix(";").trim().lowercase(Locale.ROOT)
 
-        // Priority 1: Slash Commands (works even if pendingBuffer is non-empty, WITHOUT destroying pendingBuffer!)
+        // Priority 1: Slash Commands (work EVEN IF pendingBuffer is non-empty, WITHOUT destroying pendingBuffer!)
         if (slashCmd == "/menu") {
             navigateTo(AppScreen.StudyMenuHome)
             return SubmitPlan.Done
@@ -267,6 +306,9 @@ class TerminalSessionController(
         if (slashCmd == "/help") {
             navigateTo(AppScreen.HelpGuide)
             return SubmitPlan.Done
+        }
+        if (slashCmd == "/dbs") {
+            return SubmitPlan.OpenDbExplorer
         }
         if (slashCmd == "/clear") {
             clearLogKeepingBuffer()
@@ -309,14 +351,14 @@ class TerminalSessionController(
                     category = "App Command",
                     severity = CoachSeverity.INFO,
                     why = "Unknown app command '$trimmed'.",
-                    fix = "Available: /menu, /help, /load <preset>, /clear, /reset. Type '/help' -> App Commands tab to see all."
+                    fix = "Available: /menu, /help, /dbs, /load <preset>, /clear, /reset. Type '/help' -> App Shortcuts tab to see all."
                 )
             )
             return SubmitPlan.Done
         }
 
         // Priority 2: Session Ended Recovery
-        if (stateBefore.isSessionEnded) {
+        if (stateBefore.isSessionEnded && trimmed.isNotEmpty()) {
             appendEntry(EntryKind.BANNER, WELCOME_BANNER)
             _uiState.update { it.copy(isSessionEnded = false) }
         }
@@ -367,8 +409,16 @@ class TerminalSessionController(
             if (lowerExact in setOf("exit", "exit;", "quit", "quit;", "\\q", "\\q;")) {
                 appendEntry(EntryKind.COMMAND, rawLine, prompt = "mysql> ")
                 recordHistory(trimmed)
+                engine.disconnectSession()
                 appendEntry(EntryKind.OUTPUT, "Bye")
-                _uiState.update { it.copy(isSessionEnded = true) }
+                _uiState.update {
+                    it.copy(
+                        isSessionEnded = true,
+                        activeDatabase = null,
+                        inTransaction = false,
+                        pendingBuffer = ""
+                    )
+                }
                 return SubmitPlan.Done
             }
             if (lowerExact in setOf("help;", "\\h", "\\h;", "\\?", "\\?;")) {
@@ -434,12 +484,47 @@ class TerminalSessionController(
         }
     }
 
+    /**
+     * Unified helper for EVERY UI shortcut action (`USE`, `DESCRIBE`, `SELECT *`,
+     * `DROP DATABASE`, `DROP TABLE`, `ALTER TABLE ... DROP`).
+     * Always echoes `mysql> <sql>` into the terminal log and records in ↑/↓ history!
+     */
+    fun executeAndEchoOfficialSql(
+        sql: String,
+        alsoRecordHistory: Boolean = true
+    ): CommandOutput {
+        val cleanSql = sql.trim().let { if (it.endsWith(";")) it else "$it;" }
+        if (_uiState.value.isSessionEnded) {
+            appendEntry(EntryKind.BANNER, WELCOME_BANNER)
+            _uiState.update { it.copy(isSessionEnded = false) }
+        }
+        appendEntry(EntryKind.COMMAND, cleanSql, prompt = "mysql> ")
+        if (alsoRecordHistory) {
+            recordHistory(cleanSql)
+        }
+        val out = engine.executeStatement(cleanSql)
+        appendCommandOutput(cleanSql, out)
+        return out
+    }
+
     /** Executes statements synchronously against `engine` and updates entries + Coach tips. */
     fun executeStatementsNow(statements: List<String>) {
-        val coachEnabled = _uiState.value.coachModeEnabled
         for (stmt in statements) {
             val out = engine.executeStatement(stmt)
-            if (out.text.isNotEmpty()) {
+            appendCommandOutput(stmt, out)
+        }
+    }
+
+    private fun appendCommandOutput(stmt: String, out: CommandOutput) {
+        val coachEnabled = _uiState.value.coachModeEnabled
+        if (out.text.isNotEmpty()) {
+            if (out.isTable && out.tableBox != null) {
+                appendEntry(
+                    kind = EntryKind.TABLE,
+                    text = out.tableBox,
+                    tableFooter = out.tableFooter
+                )
+            } else {
                 val kind = when {
                     out.isError -> EntryKind.ERROR
                     out.isTable -> EntryKind.TABLE
@@ -447,45 +532,45 @@ class TerminalSessionController(
                 }
                 appendEntry(kind, out.text, hint = if (out.isError && !coachEnabled) out.hint else null)
             }
-            _uiState.update {
-                it.copy(
-                    activeDatabase = out.activeDatabase,
-                    inTransaction = out.inTransaction
+        }
+        _uiState.update {
+            it.copy(
+                activeDatabase = out.activeDatabase,
+                inTransaction = out.inTransaction
+            )
+        }
+        if (coachEnabled) {
+            val tip = if (out.isError && out.errorCode != null) {
+                SqlCoachAnalyzer.diagnoseError(
+                    rawSql = stmt,
+                    errorCode = out.errorCode,
+                    errorMessage = out.errorMessage ?: out.text,
+                    activeDb = engine.activeDatabase,
+                    availableDbs = engine.listUserDatabases(),
+                    tablesInActiveDb = engine.listTablesInActiveDb(),
+                    tableColumnsMap = engine.getTableColumnsMap(),
+                    allDbTablesMap = engine.getAllDbTablesMap()
                 )
-            }
-            if (coachEnabled) {
-                val tip = if (out.isError && out.errorCode != null) {
-                    SqlCoachAnalyzer.diagnoseError(
-                        rawSql = stmt,
-                        errorCode = out.errorCode,
-                        errorMessage = out.errorMessage ?: out.text,
-                        activeDb = engine.activeDatabase,
-                        availableDbs = engine.listUserDatabases(),
-                        tablesInActiveDb = engine.listTablesInActiveDb(),
-                        tableColumnsMap = engine.getTableColumnsMap()
-                    )
-                } else if (!out.isError) {
-                    val totalRows = out.targetTable?.let { engine.getTableRowCount(it) }
-                    SqlCoachAnalyzer.inspectSuccess(
-                        rawSql = stmt,
-                        rowCount = out.rowCount,
-                        affectedRows = out.affectedRows,
-                        activeDb = engine.activeDatabase,
-                        tableTotalRowCount = totalRows
-                    )
-                } else null
+            } else if (!out.isError) {
+                val totalRows = out.targetTable?.let { engine.getTableRowCount(it) }
+                SqlCoachAnalyzer.inspectSuccess(
+                    rawSql = stmt,
+                    rowCount = out.rowCount,
+                    affectedRows = out.affectedRows,
+                    activeDb = engine.activeDatabase,
+                    tableTotalRowCount = totalRows
+                )
+            } else null
 
-                if (tip != null) {
-                    appendEntry(EntryKind.COACH_TIP, "", coachTip = tip)
-                }
+            if (tip != null) {
+                appendEntry(EntryKind.COACH_TIP, "", coachTip = tip)
             }
         }
     }
 
-    /** Clean reset & re-seed of a preset database + DESCRIBE <table>;. */
+    /** Clean reset & re-seed of a preset database + echoed `USE` / `DESCRIBE <table>;`. */
     fun loadPresetNow(preset: SebaPreset) {
         engine.executeScript(preset.script)
-        val descOut = engine.executeStatement("DESCRIBE ${preset.tableName};")
         _uiState.update {
             it.copy(
                 activeDatabase = engine.activeDatabase,
@@ -495,13 +580,79 @@ class TerminalSessionController(
         }
         appendEntry(
             EntryKind.INFO,
-            "Loaded SEBA preset: ${preset.title} (${preset.subtitle})\nDatabase changed to ${engine.activeDatabase}"
+            "Loaded SEBA preset: ${preset.title} (${preset.subtitle})"
         )
-        appendEntry(EntryKind.COMMAND, "DESCRIBE ${preset.tableName};", prompt = "mysql> ")
-        appendEntry(
-            if (descOut.isError) EntryKind.ERROR else EntryKind.TABLE,
-            descOut.text
-        )
+        executeAndEchoOfficialSql("USE ${preset.databaseName};", alsoRecordHistory = false)
+        executeAndEchoOfficialSql("DESCRIBE ${preset.tableName};", alsoRecordHistory = true)
+        refreshDbExplorerSnapshot()
+    }
+
+    // -------------------------------------------------------------------------
+    // DB Explorer (/dbs) Actions (ALL echo exact official SQL!)
+    // -------------------------------------------------------------------------
+
+    fun explorerPrepareNewDatabase() {
+        val prefill = "CREATE DATABASE "
+        _uiState.update {
+            it.copy(
+                navStack = listOf(AppScreen.Terminal),
+                pendingBuffer = "",
+                inputFieldValue = TextFieldValue(prefill, TextRange(prefill.length), composition = null)
+            )
+        }
+    }
+
+    fun explorerUseDatabaseNow(dbName: String) {
+        executeAndEchoOfficialSql("USE $dbName;")
+        exitToTerminal()
+    }
+
+    fun explorerDropDatabaseNow(dbName: String) {
+        val wasActive = engine.activeDatabase?.equals(dbName, ignoreCase = true) == true
+        executeAndEchoOfficialSql("DROP DATABASE $dbName;")
+        if (wasActive) {
+            _uiState.update {
+                it.copy(
+                    activeDatabase = null,
+                    inTransaction = false,
+                    pendingBuffer = ""
+                )
+            }
+        }
+        refreshDbExplorerSnapshot()
+    }
+
+    fun explorerDescribeTableNow(dbName: String, tableName: String) {
+        if (engine.activeDatabase?.equals(dbName, ignoreCase = true) != true) {
+            executeAndEchoOfficialSql("USE $dbName;")
+        }
+        executeAndEchoOfficialSql("DESCRIBE $tableName;")
+        exitToTerminal()
+    }
+
+    fun explorerSelectAllNow(dbName: String, tableName: String) {
+        if (engine.activeDatabase?.equals(dbName, ignoreCase = true) != true) {
+            executeAndEchoOfficialSql("USE $dbName;")
+        }
+        executeAndEchoOfficialSql("SELECT * FROM $tableName;")
+        exitToTerminal()
+    }
+
+    fun explorerDropTableNow(dbName: String, tableName: String) {
+        if (engine.activeDatabase?.equals(dbName, ignoreCase = true) != true) {
+            executeAndEchoOfficialSql("USE $dbName;")
+        }
+        executeAndEchoOfficialSql("DROP TABLE $tableName;")
+        refreshDbExplorerSnapshot()
+    }
+
+    fun explorerDropColumnNow(dbName: String, tableName: String, columnName: String): CommandOutput {
+        if (engine.activeDatabase?.equals(dbName, ignoreCase = true) != true) {
+            executeAndEchoOfficialSql("USE $dbName;")
+        }
+        val out = executeAndEchoOfficialSql("ALTER TABLE $tableName DROP $columnName;")
+        refreshDbExplorerSnapshot()
+        return out
     }
 
     /**
@@ -592,6 +743,7 @@ class TerminalSessionController(
     fun submitLineSync(forceRunWithSemicolon: Boolean = false) {
         when (val plan = prepareSubmitLine(forceRunWithSemicolon)) {
             SubmitPlan.Done -> {}
+            SubmitPlan.OpenDbExplorer -> openDbExplorerNow()
             is SubmitPlan.LoadPreset -> loadPresetNow(plan.preset)
             is SubmitPlan.ExecuteStatements -> executeStatementsNow(plan.statements)
         }
@@ -624,13 +776,14 @@ class TerminalSessionController(
                 pendingBuffer = "",
                 isSessionEnded = false,
                 showResetConfirmDialog = false,
-                schemaSnapshot = DbSchemaSnapshot(null, emptyList(), emptyList())
+                dbExplorerFilter = null,
+                dbExplorerSnapshot = engine.buildDbExplorerSnapshot()
             )
         }
     }
 
     fun setFontSize(sizeSp: Float) {
-        val clamped = sizeSp.coerceIn(11f, 18f)
+        val clamped = sizeSp.coerceIn(MIN_FONT_SP, MAX_FONT_SP)
         onPersistFontSize(clamped)
         _uiState.update { it.copy(fontSizeSp = clamped) }
     }
@@ -665,9 +818,10 @@ class TerminalSessionController(
         text: String,
         prompt: String? = null,
         hint: String? = null,
-        coachTip: CoachTip? = null
+        coachTip: CoachTip? = null,
+        tableFooter: String? = null
     ) {
-        val entry = TerminalEntry(nextId.getAndIncrement(), kind, text, prompt, hint, coachTip)
+        val entry = TerminalEntry(nextId.getAndIncrement(), kind, text, prompt, hint, coachTip, tableFooter)
         _uiState.update { state ->
             val updated = state.entries + entry
             state.copy(entries = if (updated.size > 400) updated.takeLast(400) else updated)
@@ -675,6 +829,8 @@ class TerminalSessionController(
     }
 
     companion object {
+        const val MIN_FONT_SP = 10f
+        const val MAX_FONT_SP = 22f
         private const val MAX_HISTORY = 100
 
         val WELCOME_BANNER = """
@@ -682,7 +838,7 @@ class TerminalSessionController(
             Your MySQL connection id is 1
             Server version: 5.6.51-log MySQL Community Server (GPL)
 
-            Type '/menu' for SEBA Study Hub, '/help' for Command Guide, or 'help;' for CLI help.
+            Type '/menu' for Study Hub, '/help' for Commands, '/dbs' for DB Explorer, or 'help;' for CLI.
         """.trimIndent()
 
         val HELP_TEXT_OFFICIAL = """
@@ -695,7 +851,7 @@ class TerminalSessionController(
             help      (\h) Display this help.
             quit      (\q) Quit mysql.
 
-            Tip: Type '/help' for the Visual Command Guide or '/menu' for SEBA Chapter 3 Study Hub.
+            Tip: Type '/help' for Command Guide, '/menu' for Study Hub, or '/dbs' for DB Explorer.
         """.trimIndent()
     }
 }
