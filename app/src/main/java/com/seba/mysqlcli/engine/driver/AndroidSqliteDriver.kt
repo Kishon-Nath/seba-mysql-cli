@@ -3,12 +3,24 @@ package com.seba.mysqlcli.engine.driver
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.os.Build
 import java.io.File
+import java.util.Locale
 
 /**
  * Production Android SQLite driver backed by `android.database.sqlite.SQLiteDatabase`.
- * Uses raw `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` statements directly so savepoints
- * work identically to standard SQLite / MySQL TCL on Android API 26+.
+ *
+ * Key real-Android safeguards:
+ * 1. Uses `compileStatement(sql).use { it.executeUpdateDelete() }` for INSERT/UPDATE/DELETE
+ *    so SQLite computes `sqlite3_changes()` atomically on the exact same connection (never
+ *    returning 0 from `execSQL` + pooled `SELECT changes()`), and always closes statements.
+ * 2. Always closes `SELECT` cursors via `.use { }`.
+ * 3. Uses Android's `beginTransaction()` / `setTransactionSuccessful()` / `endTransaction()`
+ *    to pin the write connection safely in `SQLiteSession` so `SAVEPOINT`, `ROLLBACK TO`,
+ *    and `RELEASE SAVEPOINT` execute on the exact same connection without locking errors.
+ * 4. Avoids the API 26–27 `DatabaseUtils.getSqlStatementType("ROL...")` bug where
+ *    `ROLLBACK TO SAVEPOINT` was misclassified as `STATEMENT_ABORT` and ended the outer
+ *    transaction prematurely.
  */
 class AndroidSqliteDriver(private val db: SQLiteDatabase) : SqlDriver {
 
@@ -19,13 +31,22 @@ class AndroidSqliteDriver(private val db: SQLiteDatabase) : SqlDriver {
     }
 
     override fun execute(sql: String): Int {
-        db.execSQL(sql)
-        return readChangesCount()
+        val leadingKeyword = extractLeadingKeyword(sql)
+        return when (leadingKeyword) {
+            "INSERT", "UPDATE", "DELETE" -> {
+                db.compileStatement(sql).use { stmt ->
+                    stmt.executeUpdateDelete()
+                }
+            }
+            else -> {
+                db.execSQL(sql)
+                0
+            }
+        }
     }
 
     override fun query(sql: String): RawResult {
-        val cursor = db.rawQuery(sql, null)
-        return cursor.use { c ->
+        return db.rawQuery(sql, null).use { c ->
             val columns = c.columnNames.toList()
             val rows = mutableListOf<List<Any?>>()
             val affinities = MutableList(columns.size) { ColumnAffinity.NULL }
@@ -68,43 +89,83 @@ class AndroidSqliteDriver(private val db: SQLiteDatabase) : SqlDriver {
     }
 
     override fun beginTransaction() {
-        db.execSQL("BEGIN")
+        if (!db.inTransaction()) {
+            db.beginTransaction()
+        }
     }
 
     override fun commit() {
-        db.execSQL("COMMIT")
+        if (db.inTransaction()) {
+            db.setTransactionSuccessful()
+            db.endTransaction()
+        }
     }
 
     override fun rollback() {
-        db.execSQL("ROLLBACK")
+        if (db.inTransaction()) {
+            db.endTransaction()
+        }
     }
 
     override fun savepoint(name: String) {
-        db.execSQL("SAVEPOINT \"${name.replace("\"", "\"\"")}\"")
+        val quoted = escapeIdent(name)
+        db.execSQL("SAVEPOINT \"$quoted\"")
     }
 
     override fun rollbackTo(name: String) {
-        db.execSQL("ROLLBACK TO SAVEPOINT \"${name.replace("\"", "\"\"")}\"")
+        val quoted = escapeIdent(name)
+        // On API 26–27, DatabaseUtils.getSqlStatementType() inspects only the "ROL" prefix
+        // and misclassifies ROLLBACK TO as STATEMENT_ABORT, terminating the outer transaction.
+        // Leading semicolon bypasses executeSpecial() on those API levels; API 28+ handles it natively.
+        val sql = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            ";ROLLBACK TO SAVEPOINT \"$quoted\";"
+        } else {
+            "ROLLBACK TO SAVEPOINT \"$quoted\""
+        }
+        db.execSQL(sql)
     }
 
     override fun releaseSavepoint(name: String) {
-        db.execSQL("RELEASE SAVEPOINT \"${name.replace("\"", "\"\"")}\"")
+        val quoted = escapeIdent(name)
+        db.execSQL("RELEASE SAVEPOINT \"$quoted\"")
     }
 
     override fun close() {
         if (db.isOpen) {
+            if (db.inTransaction()) {
+                try {
+                    db.endTransaction()
+                } catch (_: Exception) {
+                }
+            }
             db.close()
         }
     }
 
-    private fun readChangesCount(): Int {
-        return try {
-            db.rawQuery("SELECT changes()", null).use { c ->
-                if (c.moveToFirst()) c.getInt(0) else 0
+    private fun escapeIdent(name: String): String = name.replace("\"", "\"\"")
+
+    private fun extractLeadingKeyword(sql: String): String {
+        var i = 0
+        val n = sql.length
+        while (i < n) {
+            val ch = sql[i]
+            val next = if (i + 1 < n) sql[i + 1] else '\u0000'
+            when {
+                ch.isWhitespace() -> i++
+                ch == '-' && next == '-' -> {
+                    while (i < n && sql[i] != '\n') i++
+                }
+                ch == '/' && next == '*' -> {
+                    i += 2
+                    while (i + 1 < n && !(sql[i] == '*' && sql[i + 1] == '/')) i++
+                    i = if (i + 1 < n) i + 2 else n
+                }
+                else -> break
             }
-        } catch (_: Exception) {
-            0
         }
+        val start = i
+        while (i < n && sql[i].isLetter()) i++
+        return sql.substring(start, i).uppercase(Locale.ROOT)
     }
 
     companion object {

@@ -1,4 +1,4 @@
-name: Android CI Build
+name: Build APK
 
 on:
   push:
