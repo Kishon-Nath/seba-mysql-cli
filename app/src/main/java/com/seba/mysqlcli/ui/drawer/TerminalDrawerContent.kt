@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,9 +34,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.seba.mysqlcli.data.presets.ExamDrill
 import com.seba.mysqlcli.data.presets.SebaPreset
 import com.seba.mysqlcli.data.presets.SebaPresets
+import com.seba.mysqlcli.ui.components.StatusPill
+import com.seba.mysqlcli.ui.components.V2Colors
 import com.seba.mysqlcli.ui.terminal.TerminalUiState
 import com.seba.mysqlcli.ui.theme.LocalTerminalColors
 import com.seba.mysqlcli.ui.theme.TerminalFontFamily
@@ -46,30 +45,28 @@ import com.seba.mysqlcli.ui.theme.TerminalThemeId
 
 private enum class DrawerTab(val label: String) {
     PRESETS("Presets"),
-    DRILLS("Drills"),
-    SYNTAX("Syntax"),
     SETTINGS("Settings")
 }
 
 @Composable
 fun TerminalDrawerContent(
     state: TerminalUiState,
+    onOpenStudyMenu: () -> Unit,
+    onOpenHelpGuide: () -> Unit,
     onSelectPreset: (SebaPreset) -> Unit,
-    onSelectDrill: (ExamDrill) -> Unit,
     onSetTheme: (TerminalThemeId) -> Unit,
     onSetFontSize: (Float) -> Unit,
-    onSetExamHints: (Boolean) -> Unit,
-    onResetAll: () -> Unit
+    onSetCoachMode: (Boolean) -> Unit,
+    onRequestResetAll: () -> Unit
 ) {
     val colors = LocalTerminalColors.current
     var selectedTab by remember { mutableStateOf(DrawerTab.PRESETS) }
-    var showResetConfirm by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .width(310.dp)
             .fillMaxHeight()
-            .background(Color(0xFF0E0E0E))
+            .background(V2Colors.Surface)
             .statusBarsPadding()
     ) {
         // Drawer title
@@ -82,19 +79,44 @@ fun TerminalDrawerContent(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "SEBA Class 10 • Ch. 3 Offline Lab",
+                text = "SEBA Class 10 • Ch. 3 Offline Lab (V2)",
                 color = colors.dimText,
                 fontFamily = TerminalFontFamily,
                 fontSize = 11.sp
             )
         }
 
-        // Compact tab strip
+        // Top Launch Cards (/menu and /help)
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DrawerLaunchCard(
+                badge = "/menu",
+                badgeBg = V2Colors.YearsBg,
+                badgeText = V2Colors.YearsText,
+                title = "SEBA Ch. 3 Study Hub",
+                subtitle = "Textbook Exercises, Topics & HSLC Papers",
+                onClick = onOpenStudyMenu
+            )
+            DrawerLaunchCard(
+                badge = "/help",
+                badgeBg = V2Colors.SafeBg,
+                badgeText = V2Colors.SafeText,
+                title = "Visual Command Guide",
+                subtitle = "Official MySQL vs. App Custom Commands",
+                onClick = onOpenHelpGuide
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 2 Tabs Only: Presets & Settings
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             DrawerTab.entries.forEach { tab ->
                 val isSelected = selectedTab == tab
@@ -111,14 +133,14 @@ fun TerminalDrawerContent(
                             shape = RoundedCornerShape(4.dp)
                         )
                         .clickable { selectedTab = tab }
-                        .padding(vertical = 7.dp),
+                        .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = tab.label,
                         color = if (isSelected) colors.foreground else colors.dimText,
                         fontFamily = TerminalFontFamily,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                     )
                 }
@@ -133,10 +155,10 @@ fun TerminalDrawerContent(
                 LazyColumn(modifier = Modifier.weight(1f).padding(12.dp)) {
                     item {
                         Text(
-                            text = "Tap any dataset to seed & DESCRIBE it:",
+                            text = "Tap any dataset to cleanly reset, seed & DESCRIBE:",
                             color = colors.dimText,
                             fontFamily = TerminalFontFamily,
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
@@ -152,7 +174,8 @@ fun TerminalDrawerContent(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = preset.title,
@@ -162,8 +185,8 @@ fun TerminalDrawerContent(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "\\load ${preset.id}",
-                                    color = colors.dimText,
+                                    text = "/load ${preset.id}",
+                                    color = V2Colors.AppOnlyText,
                                     fontFamily = TerminalFontFamily,
                                     fontSize = 10.sp
                                 )
@@ -175,84 +198,6 @@ fun TerminalDrawerContent(
                                 fontFamily = TerminalFontFamily,
                                 fontSize = 11.sp
                             )
-                        }
-                    }
-                }
-            }
-
-            DrawerTab.DRILLS -> {
-                LazyColumn(modifier = Modifier.weight(1f).padding(12.dp)) {
-                    item {
-                        Text(
-                            text = "Tap a drill to load its DB and practice live:",
-                            color = colors.dimText,
-                            fontFamily = TerminalFontFamily,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                    }
-                    items(SebaPresets.EXAM_DRILLS, key = { it.id }) { drill ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 8.dp)
-                                .background(colors.keyBg, RoundedCornerShape(6.dp))
-                                .border(1.dp, colors.keyBorder, RoundedCornerShape(6.dp))
-                                .clickable { onSelectDrill(drill) }
-                                .padding(10.dp)
-                        ) {
-                            Text(
-                                text = drill.source,
-                                color = colors.accent,
-                                fontFamily = TerminalFontFamily,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = drill.prompt,
-                                color = colors.foreground,
-                                fontFamily = TerminalFontFamily,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            DrawerTab.SYNTAX -> {
-                LazyColumn(modifier = Modifier.weight(1f).padding(12.dp)) {
-                    items(SebaPresets.SYNTAX_CARD, key = { it.title }) { section ->
-                        Column(modifier = Modifier.padding(bottom = 12.dp)) {
-                            Text(
-                                text = section.title.uppercase(),
-                                color = colors.accent,
-                                fontFamily = TerminalFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            )
-                            section.items.forEach { (syntax, desc) ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = syntax,
-                                        color = colors.foreground,
-                                        fontFamily = TerminalFontFamily,
-                                        fontSize = 10.sp
-                                    )
-                                    Text(
-                                        text = "  -- $desc",
-                                        color = colors.dimText,
-                                        fontFamily = TerminalFontFamily,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -327,7 +272,7 @@ fun TerminalDrawerContent(
                         )
                     }
 
-                    // Exam hint mode switch
+                    // Beginner SQL Coach toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -335,22 +280,22 @@ fun TerminalDrawerContent(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Exam Hint Mode",
+                                text = "Beginner SQL Coach",
                                 color = colors.foreground,
                                 fontFamily = TerminalFontFamily,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Show 1-line hint below SQL errors",
+                                text = "Smart error tips & exam-trap alerts",
                                 color = colors.dimText,
                                 fontFamily = TerminalFontFamily,
                                 fontSize = 10.sp
                             )
                         }
                         Switch(
-                            checked = state.examHintsEnabled,
-                            onCheckedChange = onSetExamHints
+                            checked = state.coachModeEnabled,
+                            onCheckedChange = onSetCoachMode
                         )
                     }
 
@@ -358,7 +303,7 @@ fun TerminalDrawerContent(
 
                     // Reset All Databases
                     Button(
-                        onClick = { showResetConfirm = true },
+                        onClick = onRequestResetAll,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF3B1212),
                             contentColor = Color(0xFFFF8888)
@@ -375,40 +320,46 @@ fun TerminalDrawerContent(
             }
         }
     }
+}
 
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            containerColor = Color(0xFF141414),
-            title = {
-                Text(
-                    "Reset All Databases?",
-                    color = colors.foreground,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 15.sp
-                )
-            },
-            text = {
-                Text(
-                    "This permanently deletes all user-created databases and tables on this device.",
-                    color = colors.dimText,
-                    fontFamily = TerminalFontFamily,
-                    fontSize = 12.sp
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showResetConfirm = false
-                    onResetAll()
-                }) {
-                    Text("Reset", color = Color(0xFFFF6B6B), fontFamily = TerminalFontFamily)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) {
-                    Text("Cancel", color = colors.foreground, fontFamily = TerminalFontFamily)
-                }
-            }
+@Composable
+private fun DrawerLaunchCard(
+    badge: String,
+    badgeBg: Color,
+    badgeText: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(V2Colors.Card, RoundedCornerShape(7.dp))
+            .border(1.dp, V2Colors.CardBorder, RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontFamily = TerminalFontFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            StatusPill(text = badge, bgColor = badgeBg, textColor = badgeText)
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = subtitle,
+            color = V2Colors.TextSecondary,
+            fontFamily = TerminalFontFamily,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp
         )
     }
 }

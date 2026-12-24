@@ -24,6 +24,17 @@ import com.seba.mysqlcli.engine.parser.ParsedStatement
 import com.seba.mysqlcli.engine.parser.ParsedUpdate
 import java.util.Locale
 
+data class TableSchemaInfo(
+    val tableName: String,
+    val columns: List<ColumnMeta>
+)
+
+data class DbSchemaSnapshot(
+    val activeDatabase: String?,
+    val userDatabases: List<String>,
+    val tables: List<TableSchemaInfo>
+)
+
 data class CommandOutput(
     val text: String,
     val isError: Boolean = false,
@@ -31,7 +42,12 @@ data class CommandOutput(
     val isTable: Boolean = false,
     val activeDatabase: String? = null,
     val inTransaction: Boolean = false,
-    val elapsedSec: Double = 0.0
+    val elapsedSec: Double = 0.0,
+    val errorCode: Int? = null,
+    val errorMessage: String? = null,
+    val rowCount: Int = 0,
+    val affectedRows: Int = 0,
+    val targetTable: String? = null
 )
 
 /**
@@ -86,7 +102,9 @@ class MysqlEngine(
                 hint = e.hint,
                 activeDatabase = activeDatabase,
                 inTransaction = inTransaction,
-                elapsedSec = elapsed(startNs)
+                elapsedSec = elapsed(startNs),
+                errorCode = e.code,
+                errorMessage = e.message
             )
         } catch (e: Exception) {
             val mapped = mapSqliteException(e)
@@ -96,7 +114,9 @@ class MysqlEngine(
                 hint = mapped.hint,
                 activeDatabase = activeDatabase,
                 inTransaction = inTransaction,
-                elapsedSec = elapsed(startNs)
+                elapsedSec = elapsed(startNs),
+                errorCode = mapped.code,
+                errorMessage = mapped.message
             )
         }
     }
@@ -812,7 +832,14 @@ class MysqlEngine(
 
         val extra = if (inserted > 1) "Records: $inserted  Duplicates: 0  Warnings: 0" else null
         val text = AsciiTableFormatter.formatQueryOk(inserted, elapsed(startNs), extraLine = extra)
-        return CommandOutput(text, activeDatabase = activeDatabase, inTransaction = inTransaction, elapsedSec = elapsed(startNs))
+        return CommandOutput(
+            text = text,
+            activeDatabase = activeDatabase,
+            inTransaction = inTransaction,
+            elapsedSec = elapsed(startNs),
+            affectedRows = inserted,
+            targetTable = resolvedTable
+        )
     }
 
     private fun handleUpdate(stmt: ParsedUpdate, startNs: Long): CommandOutput {
@@ -877,7 +904,14 @@ class MysqlEngine(
 
         val extra = "Rows matched: $matched  Changed: $changed  Warnings: 0"
         val text = AsciiTableFormatter.formatQueryOk(changed, elapsed(startNs), extraLine = extra)
-        return CommandOutput(text, activeDatabase = activeDatabase, inTransaction = inTransaction, elapsedSec = elapsed(startNs))
+        return CommandOutput(
+            text = text,
+            activeDatabase = activeDatabase,
+            inTransaction = inTransaction,
+            elapsedSec = elapsed(startNs),
+            affectedRows = matched,
+            targetTable = resolvedTable
+        )
     }
 
     private fun handleDelete(stmt: ParsedDelete, startNs: Long): CommandOutput {
@@ -894,7 +928,14 @@ class MysqlEngine(
 
         val deleted = driver.execute("DELETE FROM ${SchemaCatalog.quoteIdent(resolvedTable)}$whereSql")
         val text = AsciiTableFormatter.formatQueryOk(deleted, elapsed(startNs))
-        return CommandOutput(text, activeDatabase = activeDatabase, inTransaction = inTransaction, elapsedSec = elapsed(startNs))
+        return CommandOutput(
+            text = text,
+            activeDatabase = activeDatabase,
+            inTransaction = inTransaction,
+            elapsedSec = elapsed(startNs),
+            affectedRows = deleted,
+            targetTable = resolvedTable
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -947,7 +988,9 @@ class MysqlEngine(
             isTable = true,
             activeDatabase = activeDatabase,
             inTransaction = inTransaction,
-            elapsedSec = elapsed(startNs)
+            elapsedSec = elapsed(startNs),
+            rowCount = rawResult.rows.size,
+            targetTable = rewritten.tableName
         )
     }
 
@@ -1055,6 +1098,79 @@ class MysqlEngine(
             }
             else -> MysqlException(1064, "42000", msg, "Check your SQL syntax and try again.")
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Read-Only Schema Inspection Helpers (for Coach, TryOnTerminal, Quick-Peek)
+    // -------------------------------------------------------------------------
+
+    fun listUserDatabases(): List<String> = storage.listUserDatabases()
+
+    fun databaseExists(name: String): Boolean = storage.resolveDatabaseName(name) != null
+
+    fun listTablesInActiveDb(): List<String> {
+        val db = activeDatabase ?: return emptyList()
+        return try {
+            SchemaCatalog.listTables(storage.openDatabase(db))
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun getTableColumns(tableName: String): List<ColumnMeta> {
+        val db = activeDatabase ?: return emptyList()
+        return try {
+            val driver = storage.openDatabase(db)
+            val resolved = SchemaCatalog.resolveTableName(driver, tableName) ?: return emptyList()
+            SchemaCatalog.getColumns(driver, resolved)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun getTableColumnsMap(): Map<String, List<String>> {
+        val db = activeDatabase ?: return emptyMap()
+        return try {
+            val driver = storage.openDatabase(db)
+            SchemaCatalog.listTables(driver).associateWith { tbl ->
+                SchemaCatalog.getColumns(driver, tbl).map { it.colName }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    fun getTableRowCount(tableName: String): Int? {
+        val db = activeDatabase ?: return null
+        return try {
+            val driver = storage.openDatabase(db)
+            val resolved = SchemaCatalog.resolveTableName(driver, tableName) ?: return null
+            val res = driver.query("SELECT COUNT(*) FROM ${SchemaCatalog.quoteIdent(resolved)}")
+            (res.rows.firstOrNull()?.get(0) as? Number)?.toInt()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getSchemaSnapshot(): DbSchemaSnapshot {
+        val dbs = storage.listUserDatabases()
+        val active = activeDatabase
+        val tables = if (active != null && storage.resolveDatabaseName(active) != null) {
+            val driver = storage.openDatabase(active)
+            SchemaCatalog.listTables(driver).map { tbl ->
+                TableSchemaInfo(
+                    tableName = tbl,
+                    columns = SchemaCatalog.getColumns(driver, tbl)
+                )
+            }
+        } else {
+            emptyList()
+        }
+        return DbSchemaSnapshot(
+            activeDatabase = active,
+            userDatabases = dbs,
+            tables = tables
+        )
     }
 
     private fun elapsed(startNs: Long): Double = (System.nanoTime() - startNs) / 1_000_000_000.0

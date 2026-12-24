@@ -216,6 +216,26 @@ object SebaPresets {
     fun findById(id: String): SebaPreset? =
         ALL_PRESETS.firstOrNull { it.id.equals(id.trim(), ignoreCase = true) }
 
+    fun findByDatabase(dbName: String): SebaPreset? =
+        ALL_PRESETS.firstOrNull { it.databaseName.equals(dbName.trim(), ignoreCase = true) }
+
+    fun expectedColumnsFor(presetId: String): List<String> = when (presetId.lowercase()) {
+        "school" -> listOf("RollNo", "Name", "Class", "Section", "DateOfAdmission", "TotalMarks")
+        "customer" -> listOf("CustomerID", "CustomerName", "CustomerMobile", "CustomerCategory")
+        "worker" -> listOf("Worker_ID", "First_Name", "Last_Name", "Salary", "Joining_Date", "Department")
+        "coach" -> listOf("CoachID", "CoachName", "Sports", "DOJ", "Gender", "Salary")
+        "garments" -> listOf("PrCode", "Category", "Brand", "Price", "Year_of_Manufacture")
+        "product" -> listOf("PCode", "P_Name", "UPrice", "Manufacturer")
+        "activity" -> listOf("ACT_Code", "ACT_Name", "Place", "Schedule_Date", "Participants")
+        else -> emptyList()
+    }
+
+    /** Returns the preset script without any INSERT INTO statements so the table is recreated empty. */
+    fun schemaOnlyScript(preset: SebaPreset): String {
+        val insertIdx = preset.script.indexOf("INSERT INTO", ignoreCase = true)
+        return if (insertIdx >= 0) preset.script.substring(0, insertIdx).trim() else preset.script
+    }
+
     val EXAM_DRILLS: List<ExamDrill> = listOf(
         // Textbook SCHOOL.student
         ExamDrill(
