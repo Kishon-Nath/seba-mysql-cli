@@ -103,26 +103,25 @@ fun DbExplorerScreen(
             onExitToTerminal = onExitToTerminal
         )
 
-        // 2-Tab Selector
+        // 2-Tab Selector (horizontally scrollable fallback so labels never clip on narrow screens)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(V2Colors.Surface)
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ExplorerTabChip(
                 label = "Databases (${userDatabases.size})",
                 selected = selectedTab == 0,
-                onClick = { onSelectTab(0) },
-                modifier = Modifier.weight(1f)
+                onClick = { onSelectTab(0) }
             )
             val totalUserTables = userDatabases.sumOf { it.tableCount }
             ExplorerTabChip(
                 label = "Tables & Schema ($totalUserTables)",
                 selected = selectedTab == 1,
-                onClick = { onSelectTab(1) },
-                modifier = Modifier.weight(1f)
+                onClick = { onSelectTab(1) }
             )
         }
         HorizontalDivider(color = V2Colors.TopBarBorder)
@@ -373,7 +372,7 @@ private fun ExplorerTabChip(
                 shape = RoundedCornerShape(6.dp)
             )
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 8.dp),
+            .padding(vertical = 8.dp, horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -384,7 +383,7 @@ private fun ExplorerTabChip(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
             ),
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
         )
     }
 }

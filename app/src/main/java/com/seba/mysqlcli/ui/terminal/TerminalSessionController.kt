@@ -446,13 +446,17 @@ class TerminalSessionController(
         }
 
         // Priority 6: SQL Execution & Multi-Line Buffering
+        val normalizedRawLine = rawLine.replace("\r\n", "\n").replace('\r', '\n')
         val promptShown = currentState.currentPrompt
-        appendEntry(EntryKind.COMMAND, rawLine, prompt = promptShown)
+        val echoedLines = normalizedRawLine.split('\n')
+        echoedLines.forEachIndexed { idx, line ->
+            appendEntry(EntryKind.COMMAND, line, prompt = if (idx == 0) promptShown else "    -> ")
+        }
 
         var combined = if (currentState.pendingBuffer.isEmpty()) {
-            rawLine
+            normalizedRawLine
         } else {
-            "${currentState.pendingBuffer}\n$rawLine"
+            "${currentState.pendingBuffer}\n$normalizedRawLine"
         }
 
         val trimmedCombined = combined.trimEnd()
@@ -837,6 +841,7 @@ class TerminalSessionController(
             Welcome to the MySQL monitor.  Commands end with ; or \g.
             Your MySQL connection id is 1
             Server version: 5.6.51-log MySQL Community Server (GPL)
+            Created by KAISHON
 
             Type '/menu' for Study Hub, '/help' for Commands, '/dbs' for DB Explorer, or 'help;' for CLI.
         """.trimIndent()

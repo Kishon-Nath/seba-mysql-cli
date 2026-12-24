@@ -80,7 +80,7 @@ fun TerminalDrawerContent(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "SEBA Class 10 • Ch. 3 Offline Lab (V2)",
+                text = "SEBA Class 10 • Ch. 3 Lab • Created by KAISHON",
                 color = colors.dimText,
                 fontFamily = TerminalMonoFont,
                 fontSize = 11.sp

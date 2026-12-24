@@ -453,15 +453,16 @@ fun HslcImportantScreen(
             )
             Spacer(modifier = Modifier.height(10.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 tabs.forEachIndexed { idx, title ->
                     StudyTabChip(
                         label = title,
                         selected = selectedTab == idx,
-                        onClick = { onSelectTab(idx) },
-                        modifier = Modifier.weight(1f)
+                        onClick = { onSelectTab(idx) }
                     )
                 }
             }
@@ -539,7 +540,8 @@ private fun StudyTabChip(
             fontFamily = TerminalMonoFont,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

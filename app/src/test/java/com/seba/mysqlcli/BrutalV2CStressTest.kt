@@ -12,6 +12,7 @@ import com.seba.mysqlcli.engine.executor.SqliteErrorMapper
 import com.seba.mysqlcli.engine.formatter.AsciiTableFormatter
 import com.seba.mysqlcli.ui.terminal.AppScreen
 import com.seba.mysqlcli.ui.terminal.EntryKind
+import com.seba.mysqlcli.ui.terminal.TerminalInputEnterHandler
 import com.seba.mysqlcli.ui.terminal.TerminalSessionController
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -450,6 +451,97 @@ class BrutalV2CStressTest {
         assertTrue(
             "App Shortcuts must include /dbs",
             CommandHelpData.APP_SHORTCUTS.any { it.commandTitle.contains("/dbs") }
+        )
+    }
+
+    // =========================================================================
+    // 5. V2-C.1 TESTS: MULTI-LINE ENTER HANDLER, PASTE ECHO & CREATOR CREDIT
+    // =========================================================================
+
+    @Test
+    fun enterHandlerDistinguishesSingleNewlineFromMultiLinePasteAndTyping() {
+        // 1. Single '\n' at end of query -> submit cleanly without '\n'
+        val endOld = TextFieldValue("SELECT * FROM student;", TextRange(22))
+        val endNew = TextFieldValue("SELECT * FROM student;\n", TextRange(23))
+        val endDecision = TerminalInputEnterHandler.processValueChange(endOld, endNew)
+        assertTrue(endDecision.shouldSubmit)
+        assertEquals("SELECT * FROM student;", endDecision.updatedValue.text)
+
+        // 2. Single '\n' inserted in the middle of a wrapped query -> submit intact oldValue
+        val midOld = TextFieldValue("CREATE TABLE c (\nID INT);", TextRange(15))
+        val midNew = TextFieldValue("CREATE TABLE c \n(\nID INT);", TextRange(16))
+        val midDecision = TerminalInputEnterHandler.processValueChange(midOld, midNew)
+        assertTrue(midDecision.shouldSubmit)
+        assertEquals(midOld, midDecision.updatedValue)
+
+        // 3. Multi-line paste (length delta > 1) -> keep full text intact, do NOT auto-submit
+        val pasteOld = TextFieldValue("", TextRange.Zero)
+        val pastedSql = "CREATE TABLE t (\n id INT PRIMARY KEY,\n name VARCHAR(20)\n);"
+        val pasteNew = TextFieldValue(pastedSql, TextRange(pastedSql.length))
+        val pasteDecision = TerminalInputEnterHandler.processValueChange(pasteOld, pasteNew)
+        assertFalse(pasteDecision.shouldSubmit)
+        assertEquals(pastedSql, pasteDecision.updatedValue.text)
+
+        // 4. Normal typing and backspace -> keep newValue intact, do NOT submit
+        val typeOld = TextFieldValue("SELEC", TextRange(5))
+        val typeNew = TextFieldValue("SELECT", TextRange(6))
+        val typeDecision = TerminalInputEnterHandler.processValueChange(typeOld, typeNew)
+        assertFalse(typeDecision.shouldSubmit)
+        assertEquals(typeNew, typeDecision.updatedValue)
+
+        val delDecision = TerminalInputEnterHandler.processValueChange(typeNew, typeOld)
+        assertFalse(delDecision.shouldSubmit)
+        assertEquals(typeOld, delDecision.updatedValue)
+    }
+
+    @Test
+    fun multiLinePastedCreateTableExecutesCleanlyAndEchoesMysqlAndContinuationPrompts() {
+        runCmd("CREATE DATABASE WrapDb;")
+        runCmd("USE WrapDb;")
+
+        val pasted = "CREATE TABLE DemoWrap (\n ID INT PRIMARY KEY,\n Title VARCHAR(20)\n);"
+        val before = controller.uiState.value.entries.size
+        runCmd(pasted)
+
+        val slice = controller.uiState.value.entries.drop(before)
+        assertTrue("No errors expected for pasted CREATE TABLE, got: ${slice.filter { it.kind == EntryKind.ERROR }}",
+            slice.none { it.kind == EntryKind.ERROR })
+        assertTrue("DemoWrap must exist in WrapDb",
+            engine.listTablesInActiveDb().any { it.equals("DemoWrap", ignoreCase = true) })
+        assertEquals("", controller.uiState.value.inputFieldValue.text)
+        assertNull(controller.uiState.value.inputFieldValue.composition)
+
+        val echoed = slice.filter { it.kind == EntryKind.COMMAND }
+        assertEquals(4, echoed.size)
+        assertEquals("mysql> ", echoed[0].prompt)
+        assertEquals("CREATE TABLE DemoWrap (", echoed[0].text)
+        assertEquals("    -> ", echoed[1].prompt)
+        assertEquals(" ID INT PRIMARY KEY,", echoed[1].text)
+        assertEquals("    -> ", echoed[2].prompt)
+        assertEquals(" Title VARCHAR(20)", echoed[2].text)
+        assertEquals("    -> ", echoed[3].prompt)
+        assertEquals(");", echoed[3].text)
+    }
+
+    @Test
+    fun startupBannerAndNewSessionIncludeCreatorCredit() {
+        val firstBanner = controller.uiState.value.entries.firstOrNull { it.kind == EntryKind.BANNER }
+        assertNotNull(firstBanner)
+        assertTrue(
+            "Initial startup banner must contain exact 'Created by KAISHON', got:\n${firstBanner?.text}",
+            firstBanner!!.text.contains("Created by KAISHON")
+        )
+
+        runCmd("exit;")
+        assertTrue(controller.uiState.value.isSessionEnded)
+
+        val bannersBefore = controller.uiState.value.entries.count { it.kind == EntryKind.BANNER }
+        controller.startNewSession()
+        val banners = controller.uiState.value.entries.filter { it.kind == EntryKind.BANNER }
+        assertEquals(bannersBefore + 1, banners.size)
+        assertTrue(
+            "Fresh banner after startNewSession() must contain exact 'Created by KAISHON', got:\n${banners.last().text}",
+            banners.last().text.contains("Created by KAISHON")
         )
     }
 }

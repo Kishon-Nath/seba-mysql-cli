@@ -3,6 +3,7 @@ package com.seba.mysqlcli.ui.help
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -83,9 +85,11 @@ fun HelpGuideScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 2 Clear Tabs
+            // 2 Clear Tabs (horizontally scrollable fallback so labels never clip on narrow screens)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HelpTabChip(
@@ -93,16 +97,14 @@ fun HelpGuideScreen(
                     selected = selectedTab == 0,
                     accentColor = V2Colors.SafeText,
                     bgColor = V2Colors.SafeBg,
-                    onClick = { onSelectTab(0) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSelectTab(0) }
                 )
                 HelpTabChip(
                     label = "App Shortcuts (${appFiltered.size})",
                     selected = selectedTab == 1,
                     accentColor = V2Colors.AppOnlyText,
                     bgColor = V2Colors.AppOnlyBg,
-                    onClick = { onSelectTab(1) },
-                    modifier = Modifier.weight(1f)
+                    onClick = { onSelectTab(1) }
                 )
             }
 
@@ -193,7 +195,7 @@ private fun HelpTabChip(
                 shape = RoundedCornerShape(6.dp)
             )
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 6.dp),
+            .padding(vertical = 8.dp, horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -202,7 +204,8 @@ private fun HelpTabChip(
             fontFamily = TerminalMonoFont,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

@@ -1,6 +1,7 @@
 package com.seba.mysqlcli.ui.terminal
 
 import android.content.res.Configuration
+import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -36,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
@@ -60,6 +63,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -237,11 +246,12 @@ fun TerminalScreen(viewModel: TerminalViewModel) {
 
             HorizontalDivider(thickness = 1.dp, color = colors.divider)
 
-            // Interactive Prompt Row with IME_FLAG_NO_EXTRACT_UI
+            // Interactive Auto-Wrapping Multi-Line Prompt Row with IME_ACTION_SEND + IME_FLAG_NO_EXTRACT_UI
             PromptInputRow(
                 prompt = state.currentPrompt,
                 value = state.inputFieldValue,
                 fontSizeSp = state.fontSizeSp,
+                isLandscapeWithIme = isLandscape && isImeVisible,
                 focusRequester = focusRequester,
                 onValueChange = viewModel::onInputChange,
                 onSubmit = {
@@ -606,23 +616,41 @@ private fun PromptInputRow(
     prompt: String,
     value: TextFieldValue,
     fontSizeSp: Float,
+    isLandscapeWithIme: Boolean,
     focusRequester: FocusRequester,
     onValueChange: (TextFieldValue) -> Unit,
     onSubmit: () -> Unit
 ) {
     val colors = LocalTerminalColors.current
+    val inputScrollState = rememberScrollState()
+    val maxVisibleInputLines = if (isLandscapeWithIme) 2 else 6
+    val minInputHeight = (fontSizeSp * 1.32f + 4f).dp
+    val maxInputHeight = (fontSizeSp * 1.32f * maxVisibleInputLines + 10f).dp
+
+    // Reset scroll back to top when command clears after submit
+    LaunchedEffect(value.text.isEmpty()) {
+        if (value.text.isEmpty()) {
+            inputScrollState.scrollTo(0)
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.background)
             .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = prompt,
             style = terminalTextStyle(colors.promptColor, fontSizeSp, FontWeight.Bold)
         )
-        Box(modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = minInputHeight, max = maxInputHeight)
+                .verticalScroll(inputScrollState)
+        ) {
             if (value.text.isEmpty()) {
                 Text(
                     text = "_",
@@ -630,13 +658,22 @@ private fun PromptInputRow(
                 )
             }
             // Compose UI >= 1.7.0 (compose-bom:2024.12.01 -> ui 1.7.6):
-            // InterceptPlatformTextInput forces IME_FLAG_NO_EXTRACT_UI so landscape
-            // soft keyboards NEVER take over the screen with a white fullscreen editor.
+            // InterceptPlatformTextInput forces multi-line wrapping + no-suggestions +
+            // strips IME_FLAG_NO_ENTER_ACTION so Gboard shows Send (not raw newline) AND
+            // preserves IME_FLAG_NO_EXTRACT_UI so landscape keyboards never take over fullscreen.
             InterceptPlatformTextInput(
                 interceptor = { request, nextHandler ->
                     val modifiedRequest = PlatformTextInputMethodRequest { outAttributes ->
                         val ic = request.createInputConnection(outAttributes)
-                        outAttributes.imeOptions = outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                        outAttributes.inputType = outAttributes.inputType or
+                            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        val baseIme = outAttributes.imeOptions and
+                            EditorInfo.IME_FLAG_NO_ENTER_ACTION.inv() and
+                            EditorInfo.IME_MASK_ACTION.inv()
+                        outAttributes.imeOptions = baseIme or
+                            EditorInfo.IME_ACTION_SEND or
+                            EditorInfo.IME_FLAG_NO_EXTRACT_UI
                         ic
                     }
                     nextHandler.startInputMethod(modifiedRequest)
@@ -644,8 +681,16 @@ private fun PromptInputRow(
             ) {
                 BasicTextField(
                     value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
+                    onValueChange = { newValue ->
+                        val decision = TerminalInputEnterHandler.processValueChange(value, newValue)
+                        if (decision.shouldSubmit) {
+                            onSubmit()
+                        } else {
+                            onValueChange(decision.updatedValue)
+                        }
+                    },
+                    singleLine = false,
+                    maxLines = Int.MAX_VALUE,
                     textStyle = terminalTextStyle(colors.foreground, fontSizeSp),
                     cursorBrush = SolidColor(colors.promptColor),
                     keyboardOptions = KeyboardOptions(
@@ -660,6 +705,17 @@ private fun PromptInputRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                !event.isShiftPressed
+                            ) {
+                                onSubmit()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                 )
             }
         }
