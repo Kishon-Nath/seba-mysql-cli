@@ -198,25 +198,51 @@ fun TextbookExercisesScreen(
     val q = searchQuery.trim().lowercase()
 
     val mcqs = remember(q) {
-        TextbookExerciseData.MCQS.filter {
-            q.isEmpty() || it.question.lowercase().contains(q) || it.correctAnswer.lowercase().contains(q) || it.label.lowercase().contains(q)
+        TextbookExerciseData.mcqs.filter {
+            q.isEmpty() || it.question.lowercase().contains(q) ||
+                it.correctAnswer.lowercase().contains(q) ||
+                it.label.lowercase().contains(q) ||
+                it.explanation.lowercase().contains(q) ||
+                (it.yearsAndMarks?.lowercase()?.contains(q) == true)
         }
     }
     val blanks = remember(q) {
-        TextbookExerciseData.FILL_BLANKS.filter {
-            q.isEmpty() || it.question.lowercase().contains(q) || it.answer.lowercase().contains(q) || it.label.lowercase().contains(q)
+        TextbookExerciseData.fillBlanks.filter {
+            q.isEmpty() || it.question.lowercase().contains(q) ||
+                it.answer.lowercase().contains(q) ||
+                it.label.lowercase().contains(q) ||
+                it.explanation.lowercase().contains(q) ||
+                (it.yearsAndMarks?.lowercase()?.contains(q) == true)
         }
     }
     val qas = remember(q) {
-        TextbookExerciseData.QA_ITEMS.filter {
-            q.isEmpty() || it.question.lowercase().contains(q) || it.answerPoints.any { p -> p.lowercase().contains(q) } || it.label.lowercase().contains(q)
+        TextbookExerciseData.qaItems.filter {
+            q.isEmpty() || it.question.lowercase().contains(q) ||
+                it.answerPoints.any { p -> p.lowercase().contains(q) } ||
+                it.label.lowercase().contains(q) ||
+                (it.exampleSql?.lowercase()?.contains(q) == true) ||
+                (it.yearsAndMarks?.lowercase()?.contains(q) == true)
         }
     }
     val groups = remember(q) {
-        TextbookExerciseData.PRACTICAL_GROUPS.filter { g ->
+        TextbookExerciseData.practicalGroups.filter { g ->
             q.isEmpty() || g.title.lowercase().contains(q) ||
-                g.subQuestions.any { it.prompt.lowercase().contains(q) || it.sqlSolution.lowercase().contains(q) }
+                g.subtitle.lowercase().contains(q) ||
+                (g.yearsAndMarks?.lowercase()?.contains(q) == true) ||
+                g.subQuestions.any {
+                    it.label.lowercase().contains(q) ||
+                        it.prompt.lowercase().contains(q) ||
+                        it.sqlSolution.lowercase().contains(q) ||
+                        it.explanation.lowercase().contains(q)
+                }
         }
+    }
+
+    val isCurrentEmpty = when (selectedTab) {
+        0 -> mcqs.isEmpty()
+        1 -> blanks.isEmpty()
+        2 -> qas.isEmpty()
+        else -> groups.isEmpty()
     }
 
     Column(
@@ -254,25 +280,29 @@ fun TextbookExercisesScreen(
         }
         HorizontalDivider(color = V2Colors.TopBarBorder)
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            when (selectedTab) {
-                0 -> items(mcqs, key = { it.id }) { item ->
-                    McqRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) })
+        if (isCurrentEmpty) {
+            EmptySearchState()
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (selectedTab) {
+                    0 -> items(mcqs, key = { it.id }) { item ->
+                        McqRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) })
+                    }
+                    1 -> items(blanks, key = { it.id }) { item ->
+                        FillBlankRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) })
+                    }
+                    2 -> items(qas, key = { it.id }) { item ->
+                        QaRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) }, onTryOnTerminal)
+                    }
+                    3 -> items(groups, key = { it.id }) { group ->
+                        CodingGroupCard(group, expandedIds, onToggleExpand, onTryOnTerminal)
+                    }
                 }
-                1 -> items(blanks, key = { it.id }) { item ->
-                    FillBlankRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) })
-                }
-                2 -> items(qas, key = { it.id }) { item ->
-                    QaRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) }, onTryOnTerminal)
-                }
-                3 -> items(groups, key = { it.id }) { group ->
-                    CodingGroupCard(group, expandedIds, onToggleExpand, onTryOnTerminal)
-                }
+                item { Spacer(modifier = Modifier.height(16.dp)) }
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }
@@ -293,9 +323,13 @@ fun ImportantTopicsScreen(
 ) {
     val q = searchQuery.trim().lowercase()
     val filtered = remember(q) {
-        ImportantTopicsData.TOPICS.filter {
-            q.isEmpty() || it.title.lowercase().contains(q) || it.tag.lowercase().contains(q) ||
-                it.summary.lowercase().contains(q) || it.sectionRef.lowercase().contains(q)
+        ImportantTopicsData.topics.filter {
+            q.isEmpty() || it.title.lowercase().contains(q) ||
+                it.tag.lowercase().contains(q) ||
+                it.summary.lowercase().contains(q) ||
+                it.sectionRef.lowercase().contains(q) ||
+                it.keyPoints.any { p -> p.lowercase().contains(q) } ||
+                (it.exampleSql?.lowercase()?.contains(q) == true)
         }
     }
 
@@ -320,19 +354,23 @@ fun ImportantTopicsScreen(
         }
         HorizontalDivider(color = V2Colors.TopBarBorder)
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(filtered, key = { it.id }) { topic ->
-                ImportantTopicCard(
-                    topic = topic,
-                    expanded = topic.id in expandedIds,
-                    onToggle = { onToggleExpand(topic.id) },
-                    onTryOnTerminal = onTryOnTerminal
-                )
+        if (filtered.isEmpty()) {
+            EmptySearchState()
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(filtered, key = { it.id }) { topic ->
+                    ImportantTopicCard(
+                        topic = topic,
+                        expanded = topic.id in expandedIds,
+                        onToggle = { onToggleExpand(topic.id) },
+                        onTryOnTerminal = onTryOnTerminal
+                    )
+                }
+                item { Spacer(modifier = Modifier.height(16.dp)) }
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }
@@ -357,20 +395,41 @@ fun HslcImportantScreen(
     val q = searchQuery.trim().lowercase()
 
     val mcqs = remember(q) {
-        HslcQuestionsData.MCQS.filter {
-            q.isEmpty() || it.question.lowercase().contains(q) || (it.yearsAndMarks?.lowercase()?.contains(q) == true)
+        HslcQuestionsData.mcqs.filter {
+            q.isEmpty() || it.question.lowercase().contains(q) ||
+                it.label.lowercase().contains(q) ||
+                it.correctAnswer.lowercase().contains(q) ||
+                it.explanation.lowercase().contains(q) ||
+                (it.yearsAndMarks?.lowercase()?.contains(q) == true)
         }
     }
     val qas = remember(q) {
-        HslcQuestionsData.QA_ITEMS.filter {
-            q.isEmpty() || it.question.lowercase().contains(q) || (it.yearsAndMarks?.lowercase()?.contains(q) == true)
+        HslcQuestionsData.qaItems.filter {
+            q.isEmpty() || it.question.lowercase().contains(q) ||
+                it.label.lowercase().contains(q) ||
+                it.answerPoints.any { p -> p.lowercase().contains(q) } ||
+                (it.exampleSql?.lowercase()?.contains(q) == true) ||
+                (it.yearsAndMarks?.lowercase()?.contains(q) == true)
         }
     }
     val groups = remember(q) {
-        HslcQuestionsData.CODING_GROUPS.filter { g ->
-            q.isEmpty() || g.title.lowercase().contains(q) || (g.yearsAndMarks?.lowercase()?.contains(q) == true) ||
-                g.subQuestions.any { it.prompt.lowercase().contains(q) || it.sqlSolution.lowercase().contains(q) }
+        HslcQuestionsData.codingGroups.filter { g ->
+            q.isEmpty() || g.title.lowercase().contains(q) ||
+                g.subtitle.lowercase().contains(q) ||
+                (g.yearsAndMarks?.lowercase()?.contains(q) == true) ||
+                g.subQuestions.any {
+                    it.label.lowercase().contains(q) ||
+                        it.prompt.lowercase().contains(q) ||
+                        it.sqlSolution.lowercase().contains(q) ||
+                        it.explanation.lowercase().contains(q)
+                }
         }
+    }
+
+    val isCurrentEmpty = when (selectedTab) {
+        0 -> mcqs.isEmpty()
+        1 -> qas.isEmpty()
+        else -> groups.isEmpty()
     }
 
     Column(
@@ -408,23 +467,42 @@ fun HslcImportantScreen(
         }
         HorizontalDivider(color = V2Colors.TopBarBorder)
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            when (selectedTab) {
-                0 -> items(mcqs, key = { it.id }) { item ->
-                    McqRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) })
+        if (isCurrentEmpty) {
+            EmptySearchState()
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (selectedTab) {
+                    0 -> items(mcqs, key = { it.id }) { item ->
+                        McqRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) })
+                    }
+                    1 -> items(qas, key = { it.id }) { item ->
+                        QaRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) }, onTryOnTerminal)
+                    }
+                    2 -> items(groups, key = { it.id }) { group ->
+                        CodingGroupCard(group, expandedIds, onToggleExpand, onTryOnTerminal)
+                    }
                 }
-                1 -> items(qas, key = { it.id }) { item ->
-                    QaRevealCard(item, item.id in expandedIds, { onToggleExpand(item.id) }, onTryOnTerminal)
-                }
-                2 -> items(groups, key = { it.id }) { group ->
-                    CodingGroupCard(group, expandedIds, onToggleExpand, onTryOnTerminal)
-                }
+                item { Spacer(modifier = Modifier.height(16.dp)) }
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+}
+
+@Composable
+private fun EmptySearchState() {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "No matching items found",
+            color = V2Colors.TextDim,
+            fontFamily = TerminalFontFamily,
+            fontSize = 12.sp
+        )
     }
 }
 
